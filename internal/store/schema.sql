@@ -20,6 +20,20 @@ WHEN NEW.acts_for_pk IS NOT NULL
 BEGIN
   SELECT RAISE(ABORT, 'agents act for users only');
 END;
+-- A principal's type is fixed; acts_for is re-checked on change (proposal 002).
+CREATE TRIGGER principal_type_fixed
+BEFORE UPDATE OF type ON principal
+WHEN NEW.type IS NOT OLD.type
+BEGIN
+  SELECT RAISE(ABORT, 'principal type is fixed');
+END;
+CREATE TRIGGER principal_acts_for_user_update
+BEFORE UPDATE OF acts_for_pk ON principal
+WHEN NEW.acts_for_pk IS NOT NULL
+ AND (SELECT type FROM principal WHERE pk = NEW.acts_for_pk) <> 'user'
+BEGIN
+  SELECT RAISE(ABORT, 'agents act for users only');
+END;
 
 -- Explicit permissions for agents and system principals, e.g.
 -- 'generate:toml', 'write:group:finance'. An agent's effective permission
@@ -126,11 +140,16 @@ CREATE INDEX version_semver ON version (artifact_pk, major DESC, minor DESC, pat
 -- identifies the version may change.
 CREATE TRIGGER version_immutable
 BEFORE UPDATE OF content, content_type, metadata, content_mac, mac_key_id, major, minor, patch,
-                 snapshot, artifact_pk, kind_version_pk, summary, state
+                 snapshot, artifact_pk, kind_version_pk, summary, state,
+                 created_by_pk, promoted_by_pk, created_at
 ON version
 WHEN OLD.state IN ('release','promoted')
  AND NOT (NEW.status = 'purged' AND NEW.content IS NULL AND NEW.summary IS NULL
           AND NEW.metadata IS NULL
+          AND NEW.content_type IS OLD.content_type
+          AND NEW.created_by_pk = OLD.created_by_pk
+          AND NEW.promoted_by_pk IS OLD.promoted_by_pk
+          AND NEW.created_at = OLD.created_at
           AND NEW.content_mac = OLD.content_mac AND NEW.mac_key_id = OLD.mac_key_id
           AND NEW.major = OLD.major AND NEW.minor = OLD.minor AND NEW.patch = OLD.patch
           AND NEW.snapshot = OLD.snapshot AND NEW.artifact_pk = OLD.artifact_pk
@@ -140,7 +159,28 @@ BEGIN
   SELECT RAISE(ABORT, 'released content is immutable');
 END;
 -- (A SNAPSHOT's state may still change from 'snapshot' to 'promoted' during
---  promotion: OLD.state = 'snapshot' is not covered by the trigger above.)
+--  promotion: OLD.state = 'snapshot' is not covered by the trigger above.
+--  That is the only state change a SNAPSHOT may make; proposal 002.)
+CREATE TRIGGER version_state_change
+BEFORE UPDATE OF state, snapshot ON version
+WHEN OLD.state = 'snapshot'
+ AND NOT (NEW.state IN ('snapshot','promoted') AND NEW.snapshot = 1)
+BEGIN
+  SELECT RAISE(ABORT, 'a SNAPSHOT becomes a release only by promotion');
+END;
+
+-- A release pins a released kind. registry.kind:kind's release pins
+-- itself: promotion supplies its pk in the INSERT (NEW.pk is only known
+-- when supplied), and Go refuses a self-pin for any other artifact.
+CREATE TRIGGER version_release_kind_pin
+BEFORE INSERT ON version
+WHEN NEW.state = 'release'
+ AND NOT (NEW.kind_version_pk IS NEW.pk
+          OR coalesce((SELECT state FROM version WHERE pk = NEW.kind_version_pk) = 'release', 0))
+-- (coalesce: a NULL kind_version_pk must fail the check, not make it unknown)
+BEGIN
+  SELECT RAISE(ABORT, 'a release pins a released kind');
+END;
 
 -- released_at is set once, at the end of promotion, and never changes:
 -- it is what freezes a release's edges.
@@ -178,6 +218,20 @@ CREATE TABLE revision (
   at              TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   UNIQUE (version_pk, rev)
 );
+-- Revisions are history (proposal 002). A SNAPSHOT delete cascades here
+-- with state 'snapshot'; purge marks the version purged before deleting.
+CREATE TRIGGER revision_immutable
+BEFORE UPDATE ON revision
+BEGIN
+  SELECT RAISE(ABORT, 'revisions are immutable');
+END;
+CREATE TRIGGER revision_delete
+BEFORE DELETE ON revision
+WHEN (SELECT state FROM version WHERE pk = OLD.version_pk) <> 'snapshot'
+ AND (SELECT status FROM version WHERE pk = OLD.version_pk) <> 'purged'
+BEGIN
+  SELECT RAISE(ABORT, 'revisions of a promoted SNAPSHOT are kept until purge');
+END;
 
 CREATE TABLE tag (
   version_pk INTEGER NOT NULL REFERENCES version(pk) ON DELETE CASCADE,
@@ -273,6 +327,9 @@ CREATE VIRTUAL TABLE search_fts USING fts5 (
   content = 'search_text', content_rowid = 'version_pk',
   tokenize = 'porter unicode61'
 );
+-- 'delete' removes tokens inside the purge transaction, not only at the
+-- next merge (proposal 002). The post-commit optimize stays as cleanup.
+INSERT INTO search_fts (search_fts, rank) VALUES ('secure-delete', 1);
 CREATE TRIGGER search_ai AFTER INSERT ON search_text BEGIN
   INSERT INTO search_fts (rowid, group_id, artifact_id, summary, fields)
   VALUES (new.version_pk, new.group_id, new.artifact_id, new.summary, new.fields);

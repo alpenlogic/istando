@@ -101,6 +101,11 @@ func checkNode(n *yaml.Node, path string, depth int) error {
 		// non-string key.)
 		n.Tag = "!!str"
 	}
+	if n.Kind == yaml.ScalarNode && n.Style == 0 && leadingZero.MatchString(n.Value) {
+		// YAML 1.1 reads 0123 as octal, YAML 1.2 as decimal; the decoder
+		// picks 1.1. Ambiguous, so rejected.
+		return &Error{Rule: "yaml.int-leading-zero", Path: path, Line: n.Line, Msg: "integer with a leading zero is ambiguous; write it without the zero, 0o for octal, or quote it"}
+	}
 	if n.Kind == yaml.ScalarNode && (n.Tag == "!!int" || n.Tag == "!!float") &&
 		n.Style == 0 && intLiteral.MatchString(n.Value) && !intInRange(n.Value) {
 		// The decoder resolves an out-of-range integer as a float and
@@ -148,6 +153,10 @@ func checkNode(n *yaml.Node, path string, depth int) error {
 	}
 	return nil
 }
+
+// leadingZero matches plain decimal integers with a leading zero (other
+// than "0" itself), with an optional sign and underscores.
+var leadingZero = regexp.MustCompile(`^[-+]?0[0-9_]+$`)
 
 // intLiteral matches YAML 1.2 core-schema integer literals.
 var intLiteral = regexp.MustCompile(`^([-+]?[0-9_]+|0x[0-9a-fA-F_]+|0o[0-7_]+)$`)

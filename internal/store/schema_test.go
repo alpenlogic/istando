@@ -8,9 +8,10 @@ import (
 	"testing"
 )
 
-// fixture is a small registry: a user, a kind, the manual relations, and one
-// artifact with a release (pk 10), its promoted SNAPSHOT (pk 11) and a plain
-// SNAPSHOT (pk 12).
+// fixture is a small registry: a user, a released registry.kind:kind that
+// pins itself (pk 1) and a SNAPSHOT of it (pk 2), the manual relations, and
+// one artifact with a release (pk 10), its promoted SNAPSHOT (pk 11) and a
+// plain SNAPSHOT (pk 12). Entries pin the kind release.
 const fixture = `
 INSERT INTO principal (pk, name, type, is_admin) VALUES (1, 'heather', 'user', 1);
 INSERT INTO principal (pk, name, type) VALUES (2, 'seed', 'system');
@@ -24,12 +25,14 @@ INSERT INTO artifact (pk, group_id, artifact_id, kind_pk, created_by_pk) VALUES
   (5, 'finance', 'quotes', 1, 1),
   (6, 'finance', 'other', 1, 1);
 
-INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, content_type, content, content_mac, mac_key_id, created_by_pk, released_at, summary, metadata)
+INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk, released_at, summary, metadata)
 VALUES
-  (10, 5, 1, 0, 0, 0, 'release',  'text/markdown', 'released body', 'mac-r', 'k1', 1, NULL, 'quotes', '{"a":1}'),
-  (11, 5, 1, 0, 0, 1, 'promoted', 'text/markdown', 'released body', 'mac-r', 'k1', 1, NULL, 'quotes', '{"a":1}'),
-  (12, 5, 1, 1, 0, 1, 'snapshot', 'text/markdown', 'draft',         'mac-s', 'k1', 1, NULL, NULL, '{"a":1}'),
-  (13, 6, 2, 0, 0, 0, 'release',  'text/markdown', 'being created', 'mac-c', 'k1', 1, NULL, NULL, NULL);
+  (1,  1, 1, 0, 0, 0, 'release',  1, 'application/yaml', '', 'mac-k', 'k1', 2, '2026-11-22T00:00:00.000Z', 'kinds', '{}'),
+  (2,  1, 1, 1, 0, 1, 'snapshot', 1, 'application/yaml', '', 'mac-k2', 'k1', 2, NULL, 'kinds', '{}'),
+  (10, 5, 1, 0, 0, 0, 'release',  1, 'text/markdown', 'released body', 'mac-r', 'k1', 1, NULL, 'quotes', '{"a":1}'),
+  (11, 5, 1, 0, 0, 1, 'promoted', 1, 'text/markdown', 'released body', 'mac-r', 'k1', 1, NULL, 'quotes', '{"a":1}'),
+  (12, 5, 1, 1, 0, 1, 'snapshot', 1, 'text/markdown', 'draft',         'mac-s', 'k1', 1, NULL, NULL, '{"a":1}'),
+  (13, 6, 2, 0, 0, 0, 'release',  1, 'text/markdown', 'being created', 'mac-c', 'k1', 1, NULL, NULL, NULL);
 
 INSERT INTO edge (pk, relation_pk, origin, source_field, subject_pk, subject_version_pk, object_coord, added_by_pk)
 VALUES (1, 4, 'derived', 'modelRef', 5, 10, 'finance:other:2.0.0', 1);
@@ -84,6 +87,27 @@ func TestSchemaChecks(t *testing.T) {
 		{"foreign keys enforced",
 			[]string{`INSERT INTO token (principal_pk, token_sha256) VALUES (99, 'h')`}, "FOREIGN KEY constraint failed"},
 
+		{"principal type is fixed",
+			[]string{`UPDATE principal SET type = 'agent', acts_for_pk = 1, is_admin = 0 WHERE pk = 2`}, "principal type is fixed"},
+		{"agent cannot be re-pointed at a system principal",
+			[]string{`UPDATE principal SET acts_for_pk = 2 WHERE pk = 3`}, "agents act for users only"},
+
+		// Revisions (proposal 002)
+		{"revisions are immutable",
+			[]string{`INSERT INTO revision (version_pk, rev, content, content_mac, mac_key_id, actor_pk) VALUES (11, 1, 'x', 'm', 'k1', 1)`,
+				`UPDATE revision SET content = 'rewritten' WHERE version_pk = 11`}, "revisions are immutable"},
+		{"promoted SNAPSHOT revisions are kept",
+			[]string{`INSERT INTO revision (version_pk, rev, content, content_mac, mac_key_id, actor_pk) VALUES (11, 1, 'x', 'm', 'k1', 1)`,
+				`DELETE FROM revision WHERE version_pk = 11`}, "kept until purge"},
+		{"SNAPSHOT delete cascades revisions",
+			[]string{`INSERT INTO revision (version_pk, rev, content, content_mac, mac_key_id, actor_pk) VALUES (12, 1, 'x', 'm', 'k1', 1)`,
+				`DELETE FROM version WHERE pk = 12`}, ""},
+		{"purged version's revisions can be deleted",
+			[]string{`INSERT INTO revision (version_pk, rev, content, content_mac, mac_key_id, actor_pk) VALUES (11, 1, 'x', 'm', 'k1', 1)`,
+				`UPDATE version SET status = 'purged', content = NULL, summary = NULL, metadata = NULL, status_reason = 'leak',
+				   purged_by_pk = 1, purged_at = 'now' WHERE pk = 11`,
+				`DELETE FROM revision WHERE version_pk = 11`}, ""},
+
 		// Artifacts
 		{"groupId is lowercase",
 			[]string{`INSERT INTO artifact (group_id, artifact_id, kind_pk, created_by_pk) VALUES ('Finance', 'x', 1, 1)`}, "CHECK constraint failed"},
@@ -94,13 +118,13 @@ func TestSchemaChecks(t *testing.T) {
 
 		// Versions
 		{"snapshot flag matches state",
-			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, content_type, content, content_mac, mac_key_id, created_by_pk)
-			          VALUES (5, 3, 0, 0, 1, 'release', 'text/markdown', 'x', 'm', 'k1', 1)`}, "CHECK constraint failed"},
+			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (5, 3, 0, 0, 1, 'release', 1, 'text/markdown', 'x', 'm', 'k1', 1)`}, "CHECK constraint failed"},
 		{"only releases are shared",
 			[]string{`UPDATE version SET shared = 1 WHERE pk = 12`}, "CHECK constraint failed"},
 		{"version numbers are unique",
-			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, content_type, content, content_mac, mac_key_id, created_by_pk)
-			          VALUES (5, 1, 0, 0, 0, 'release', 'text/markdown', 'x', 'm', 'k1', 1)`}, "UNIQUE constraint failed"},
+			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (5, 1, 0, 0, 0, 'release', 1, 'text/markdown', 'x', 'm', 'k1', 1)`}, "UNIQUE constraint failed"},
 		{"release content is immutable",
 			[]string{`UPDATE version SET content = 'changed' WHERE pk = 10`}, "released content is immutable"},
 		{"release summary is immutable",
@@ -115,6 +139,23 @@ func TestSchemaChecks(t *testing.T) {
 			[]string{`UPDATE version SET metadata = '{"a":2}', rev = rev + 1 WHERE pk = 12`}, ""},
 		{"release mac_key_id is immutable",
 			[]string{`UPDATE version SET mac_key_id = 'k2' WHERE pk = 10`}, "released content is immutable"},
+		{"SNAPSHOT cannot become a release in place",
+			[]string{`UPDATE version SET snapshot = 0, state = 'release' WHERE pk = 12`}, "only by promotion"},
+		{"release attribution is immutable",
+			[]string{`UPDATE version SET created_by_pk = 2 WHERE pk = 10`}, "released content is immutable"},
+		{"release created_at is immutable",
+			[]string{`UPDATE version SET created_at = '2020-01-01T00:00:00.000Z' WHERE pk = 10`}, "released content is immutable"},
+		{"purge cannot change content type",
+			[]string{strings.Replace(purgeRelease, "purged_by_pk = 1", "purged_by_pk = 1, content_type = 'text/plain'", 1)}, "released content is immutable"},
+		{"release without a kind pin",
+			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (5, 3, 0, 0, 0, 'release', 'text/markdown', 'x', 'm', 'k1', 1)`}, "a release pins a released kind"},
+		{"release pinning a kind SNAPSHOT",
+			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (5, 3, 0, 0, 0, 'release', 2, 'text/markdown', 'x', 'm', 'k1', 1)`}, "a release pins a released kind"},
+		{"kind of kinds release pins itself",
+			[]string{`INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (50, 1, 2, 0, 0, 0, 'release', 50, 'application/yaml', '', 'm', 'k1', 2)`}, ""},
 		{"release status may change",
 			[]string{`UPDATE version SET status = 'deprecated', status_reason = 'old', replaced_by = 'finance:quotes:2.0.0' WHERE pk = 10`}, ""},
 		{"SNAPSHOT content may change",
@@ -135,8 +176,8 @@ func TestSchemaChecks(t *testing.T) {
 			[]string{strings.Replace(purgeRelease, "metadata = NULL,", "", 1)}, "released content is immutable"},
 		{"purged row cannot hold metadata",
 			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, status, status_reason, content_type,
-			          metadata, content, content_mac, mac_key_id, created_by_pk, purged_by_pk, purged_at)
-			          VALUES (5, 9, 0, 0, 0, 'release', 'purged', 'r', 'text/markdown', '{}', NULL, 'm', 'k1', 1, 1, 'now')`},
+			          metadata, content, content_mac, mac_key_id, created_by_pk, purged_by_pk, purged_at, kind_version_pk)
+			          VALUES (5, 9, 0, 0, 0, 'release', 'purged', 'r', 'text/markdown', '{}', NULL, 'm', 'k1', 1, 1, 'now', 1)`},
 			"CHECK constraint failed"},
 		{"purge requires a reason",
 			[]string{strings.Replace(purgeRelease, "'leaked key'", "NULL", 1)}, "CHECK constraint failed"},
@@ -315,4 +356,87 @@ func TestOpenTwice(t *testing.T) {
 		}
 		s.Close()
 	}
+}
+
+// Purged tokens must leave the index file inside the purge transaction,
+// not only at the post-commit optimize (proposal 002, fts5 secure-delete).
+// This mimics real use: many entries indexed over several transactions,
+// then a purge mixed with other writes and a failed statement.
+func TestPurgedTokensLeaveIndexFile(t *testing.T) {
+	s := openFixture(t)
+	ctx := context.Background()
+	const leak = "zqxleakedtoken"
+
+	// Index 300 entries over 30 transactions, so the index has many
+	// segments and automerge has run. The leak is in an early one.
+	pk := 100
+	for batch := range 30 {
+		err := s.Tx(ctx, func(tx *sql.Tx) error {
+			for i := range 10 {
+				pk++
+				summary := "entry summary words"
+				if batch == 2 && i == 3 {
+					summary = "contains " + leak + " by mistake"
+				}
+				if _, err := tx.Exec(`INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, kind_version_pk,
+					content_type, content, content_mac, mac_key_id, created_by_pk)
+					VALUES (?, 6, 9, ?, 0, 1, 'snapshot', 1, 'text/markdown', 'x', 'm', 'k1', 1)`, pk, pk); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO search_text VALUES (?, 'g', 'a', ?, 'fields')`, pk, summary); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := countRawToken(t, s, leak); n == 0 {
+		t.Fatal("setup: token not in the index file")
+	}
+
+	// Purge in a separate transaction with other writes and a failure.
+	err := s.Tx(ctx, func(tx *sql.Tx) error {
+		tx.Exec(`INSERT INTO search_text VALUES (999, 'g', 'a', 'no such version', NULL)`) // fails: FK
+		if _, err := tx.Exec(`UPDATE search_text SET fields = 'more words' WHERE version_pk = 150`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM search_text WHERE summary LIKE ?`, "%"+leak+"%"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE search_text SET fields = 'later write' WHERE version_pk = 250`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var matches int
+	s.DB.QueryRow(`SELECT count(*) FROM search_fts WHERE search_fts MATCH ?`, leak).Scan(&matches)
+	if matches != 0 {
+		t.Fatalf("MATCH still finds the token %d times", matches)
+	}
+	if n := countRawToken(t, s, leak); n != 0 {
+		t.Fatalf("token bytes still in search_fts_data (%d blocks) before optimize", n)
+	}
+}
+
+func countRawToken(t *testing.T, s *Store, token string) int {
+	t.Helper()
+	rows, err := s.DB.Query(`SELECT block FROM search_fts_data`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var b []byte
+		rows.Scan(&b)
+		if strings.Contains(string(b), token) {
+			n++
+		}
+	}
+	return n
 }
