@@ -1,4 +1,4 @@
-module github.com/heather7532/htg
+module github.com/alpenlogic/htg
 
 go 1.27.3
 

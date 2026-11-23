@@ -8,9 +8,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/heather7532/htg"
-	"github.com/heather7532/htg/internal/mac"
-	"github.com/heather7532/htg/internal/store"
+	"github.com/alpenlogic/htg"
+	"github.com/alpenlogic/htg/internal/mac"
+	"github.com/alpenlogic/htg/internal/store"
 )
 
 func testKeys(t *testing.T) *mac.Keyring {

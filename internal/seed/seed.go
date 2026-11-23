@@ -21,11 +21,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/heather7532/htg/internal/canon"
-	"github.com/heather7532/htg/internal/mac"
-	"github.com/heather7532/htg/internal/store"
-	"github.com/heather7532/htg/internal/syntax"
-	"github.com/heather7532/htg/internal/version"
+	"github.com/alpenlogic/htg/internal/canon"
+	"github.com/alpenlogic/htg/internal/mac"
+	"github.com/alpenlogic/htg/internal/store"
+	"github.com/alpenlogic/htg/internal/syntax"
+	"github.com/alpenlogic/htg/internal/version"
 )
 
 const (
