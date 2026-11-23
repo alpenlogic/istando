@@ -1,0 +1,61 @@
+groupId: registry.kind
+artifactId: agent
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: An agent configuration - purpose, model, skills, tools, limits - whose system prompt is the body or a prompt entry.
+tags: [registry:reserved]
+contentType: text/markdown        # body = system prompt, unless promptRef is set (exactly one; rule A3)
+reserved: true
+metadataSchema:
+  type: object
+  required: [description, modelRef, tools, limits]
+  additionalProperties: false
+  properties:
+    description:
+      description: What the agent is for and when to use it. Other agents choose by it.
+      type: string
+      minLength: 20
+      maxLength: 1024
+    modelRef:
+      description: The model entry, pinned (kind model).
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    skills:
+      description: Skills the agent loads, pinned. Derived edges has-part.
+      type: array
+      uniqueItems: true
+      items: { $ref: "registry:envelope:1.0.0#/$defs/versionRef" }
+    promptRef:
+      description: Use a prompt entry as the system prompt instead of the body.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    tools:
+      description: >-
+        MCP tools the agent may call, as service references with a tool name (toolRef). Required, may be empty -
+        an agent's capabilities are always stated, never implied. Rule A2 - each must resolve to a
+        service release that lists the tool.
+      type: array
+      uniqueItems: true
+      items: { $ref: "registry:envelope:1.0.0#/$defs/toolRef" }
+    limits:
+      type: object
+      required: [maxTurns, timeout]
+      additionalProperties: false
+      properties:
+        maxTurns: { type: integer, minimum: 1, maximum: 200 }
+        timeout: { type: string, pattern: "^[1-9][0-9]*(s|m|h)$" }
+        maxOutputTokens: { type: integer, minimum: 1 }
+    temperature:
+      type: number
+      minimum: 0
+      maximum: 2
+      default: 0.3
+indexed: [modelRef]
+refFields:
+  - { path: modelRef, relation: uses, ref: version, targetKinds: ["registry.kind:model"] }
+  - { path: promptRef, relation: prompted-by, ref: version, targetKinds: ["registry.kind:prompt"] }
+  - { path: "skills[]", relation: has-part, ref: version, targetKinds: ["registry.kind:skill"] }
+  - { path: "tools[]", relation: uses, ref: floating, targetKinds: ["registry.kind:service"] }
+searchable: [description]
+maxBodyBytes: 65536
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false

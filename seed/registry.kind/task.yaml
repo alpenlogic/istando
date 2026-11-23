@@ -1,0 +1,55 @@
+groupId: registry.kind
+artifactId: task
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A unit of scheduled or on-demand work run by the default model over MCP services, producing schema-validated output.
+tags: [registry:reserved]
+contentType: text/markdown        # body = directions for the model
+reserved: true
+metadataSchema:
+  type: object
+  required: [trigger, output]
+  properties:
+    modelRef:
+      description: Overrides the agent's or default model; pinned (kind model).
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    agentRef:
+      description: Agent configuration to run under; omitted = the runtime's default agent.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    tools:
+      description: MCP tools this task may call (toolRef). Must be a subset of the agent's tools.
+      type: array
+      uniqueItems: true
+      items: { $ref: "registry:envelope:1.0.0#/$defs/toolRef" }
+    trigger:
+      $ref: "registry:envelope:1.0.0#/$defs/trigger"
+    inputSchemaRef:
+      description: Schema of the task's input, pinned. Lets blocks be chained (consumes).
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    output:
+      type: object
+      required: [schemaRef]
+      properties:
+        schemaRef:
+          description: Documents the shape of each result. The runner enforces its own schema; HTG documents it.
+          $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+        notify:
+          description: Notifier channel for results that warrant attention.
+          enum: [imessage, none]
+          default: none
+    timeout:
+      type: string
+      pattern: "^[1-9][0-9]*(s|m|h)$"
+      default: 10m
+indexed: [modelRef]
+refFields:
+  - { path: modelRef, relation: uses, ref: version, targetKinds: ["registry.kind:model"] }
+  - { path: agentRef, relation: uses, ref: version, targetKinds: ["registry.kind:agent"] }
+  - { path: inputSchemaRef, relation: consumes, ref: version, targetKinds: ["registry.kind:schema"] }
+  - { path: output.schemaRef, relation: produces, ref: version, targetKinds: ["registry.kind:schema"] }
+  - { path: "tools[]", relation: uses, ref: floating, targetKinds: ["registry.kind:service"] }
+searchable: [body]
+maxBodyBytes: 65536
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false

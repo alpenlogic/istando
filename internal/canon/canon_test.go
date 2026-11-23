@@ -1,0 +1,42 @@
+package canon
+
+import (
+	"math"
+	"testing"
+)
+
+func TestJSON(t *testing.T) {
+	tests := []struct {
+		in   any
+		want string
+	}{
+		{map[string]any{"b": 1, "a": []any{"x<y", true, nil}}, `{"a":["x<y",true,null],"b":1}`},
+		{map[string]any{"n": 1.5, "i": 10, "u": "é"}, `{"i":10,"n":1.5,"u":"é"}`},
+		{map[string]any{}, `{}`},
+	}
+	for _, tt := range tests {
+		got, err := JSON(tt.in)
+		if err != nil || string(got) != tt.want {
+			t.Errorf("JSON(%v) = %s, %v; want %s", tt.in, got, err, tt.want)
+		}
+	}
+	for _, bad := range []any{
+		map[string]any{"x": math.NaN()},
+		map[string]any{"x": []any{math.Inf(1)}},
+		map[string]any{"x": struct{}{}},
+	} {
+		if _, err := JSON(bad); err == nil {
+			t.Errorf("JSON(%v) accepted", bad)
+		}
+	}
+}
+
+func TestMACInput(t *testing.T) {
+	got, err := MACInput(map[string]any{"scope": "either"}, "", []byte("body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\"metadata\":{\"scope\":\"either\"},\"summary\":null}\x00body"; string(got) != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

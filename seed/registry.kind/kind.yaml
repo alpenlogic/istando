@@ -1,0 +1,90 @@
+# The kind that defines kinds, including itself.
+groupId: registry.kind
+artifactId: kind
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: Defines a kind of registry entry, its content type, schemas, indexed fields and promotion rule.
+tags: [registry:reserved]
+contentType: application/yaml
+reserved: true
+metadataSchema:
+  type: object
+  required: [contentType]
+  properties:
+    contentType:
+      description: >-
+        Media type of entries' bodies. A list means any of them; each entry
+        records which one it uses, and its body is stored in that format.
+      oneOf:
+        - $ref: "#/$defs/mediaType"
+        - type: array
+          minItems: 2
+          uniqueItems: true
+          items: { $ref: "#/$defs/mediaType" }
+    reserved:
+      description: Reserved kinds ship with the registry and cannot be redefined by users.
+      type: boolean
+      default: false
+    metadataSchema:
+      description: JSON Schema for kind-specific fields beside the envelope.
+      type: object
+    contentSchema:
+      description: JSON Schema for the body, for structured content types.
+      type: object
+    indexed:
+      description: Metadata field names exposed as search filters.
+      type: array
+      uniqueItems: true
+      items: { type: string }
+    refFields:
+      description: >-
+        Metadata fields that reference other entries. The registry checks each
+        (rule R1) and derives an edge from it (SPEC section 5). Paths use
+        JSONPath-like dot notation with [] for arrays.
+      type: array
+      items:
+        type: object
+        required: [path, relation, ref]
+        additionalProperties: false
+        properties:
+          path: { type: string, description: "e.g. modelRef, output.schemaRef, steps[].ref" }
+          relation: { type: string, description: "relation artifactId, e.g. uses, produces" }
+          ref:
+            description: version = pinned versionRef (frozen on release); floating = floatingRef (newest usable release in a major).
+            enum: [version, floating]
+          targetKinds:
+            description: Kinds the reference may point at (full coordinates).
+            type: array
+            items: { type: string }
+    searchable:
+      description: Metadata paths (and "body" for the first 2 KiB of the body) indexed for text search.
+      type: array
+      uniqueItems: true
+      items: { type: string }
+    maxBodyBytes:
+      description: Body size limit for entries of this kind (SPEC section 3).
+      type: integer
+      minimum: 1024
+      maximum: 524288
+    promotion:
+      description: Who may promote a SNAPSHOT of this kind to RELEASE (SPEC section 7).
+      type: object
+      required: [minRole, agentsMayPromote]
+      additionalProperties: false
+      properties:
+        minRole:
+          description: Least role in the owning group needed to promote; generator = a system principal with the generate grant.
+          enum: [member, maintainer, generator]
+        agentsMayPromote:
+          description: false for kinds agents execute or follow - only a user principal may promote them.
+          type: boolean
+        requireSummary:
+          type: boolean
+          default: true
+  $defs:
+    mediaType:
+      enum: [text/markdown, text/plain, application/json, application/yaml, application/toml]
+maxBodyBytes: 131072
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false

@@ -1,0 +1,49 @@
+groupId: registry.kind
+artifactId: relation
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: Defines a relationship type (predicate) between registry artifacts.
+tags: [registry:reserved]
+contentType: application/yaml
+reserved: true
+metadataSchema:
+  type: object
+  required: [scope]
+  properties:
+    inverse:
+      description: artifactId of the inverse name, shown when the edge is read from the object side. Omit when symmetric.
+      type: string
+    symmetric:
+      type: boolean
+      default: false
+    scope:
+      description: >-
+        version = edges belong to a source version and pin a target version;
+        frozen on RELEASE. artifact = edges between artifacts; floating.
+        either = version-scoped when derived from a versionRef field,
+        artifact-scoped (floating object) when derived from a floatingRef field or added by hand.
+        Manual edges are always artifact-scoped.
+      enum: [version, artifact, either]
+    subjectKinds:
+      description: Allowed subject kinds; omitted = any.
+      type: array
+      items: { type: string }
+    objectKinds:
+      description: Allowed object kinds; omitted = any.
+      type: array
+      items: { type: string }
+    allowCycles:
+      type: boolean
+      default: false
+    cardinality:
+      description: Max edges of this relation per subject; omitted = unbounded.
+      type: integer
+      minimum: 1
+  allOf:
+    - if: { properties: { symmetric: { const: true } }, required: [symmetric] }
+      then: { not: { required: [inverse] } }
+indexed: [scope]
+maxBodyBytes: 131072
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false

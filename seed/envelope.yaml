@@ -1,0 +1,132 @@
+# Fields common to every registry entry, regardless of kind.
+# Kind-specific fields are validated separately by the kind's metadataSchema.
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: registry:envelope:1.0.0
+title: Registry entry envelope
+type: object
+required: [groupId, artifactId, version, kind]
+properties:
+  groupId:
+    $ref: "#/$defs/groupId"
+  artifactId:
+    $ref: "#/$defs/artifactId"
+  version:
+    $ref: "#/$defs/version"
+  kind:
+    description: >-
+      Full coordinate of the entry's kind (groupId:artifactId), e.g.
+      registry.kind:task. Fixed for the artifact's life.
+    $ref: "#/$defs/artifactRef"
+  summary:
+    description: One or two sentences. Required to promote to RELEASE. Full-text searchable.
+    type: string
+    maxLength: 500
+  tags:
+    description: Per-version, searchable. Metadata, not content.
+    type: array
+    uniqueItems: true
+    items:
+      $ref: "#/$defs/tag"
+  related:
+    description: >-
+      Read view of edges where this entry is the subject. Built from the edge
+      table on get; on write, each item creates an edge.
+    type: array
+    items:
+      $ref: "#/$defs/relatedItem"
+
+$defs:
+  groupId:
+    description: >-
+      Lowercase, dotted for sub-domains, e.g. finance or finance.research.
+      URI-scheme names are reserved so coordinates never read as URIs;
+      registry.* and user.* are reserved to the system and to users.
+    type: string
+    pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+    maxLength: 128
+    not:
+      enum: [http, https, file, data, urn, reg, secret, s3, mailto, ftp, ws, wss, git, ssh]
+  artifactId:
+    description: Lowercase kebab-case, unique within its group across all kinds.
+    type: string
+    pattern: "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    maxLength: 64
+  version:
+    description: MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-SNAPSHOT; no leading zeros.
+    type: string
+    pattern: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-SNAPSHOT)?$"
+  releaseVersion:
+    type: string
+    pattern: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+  artifactRef:
+    description: groupId:artifactId (artifact-scoped).
+    type: string
+    pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+  versionRef:
+    description: groupId:artifactId:version (version-scoped, exact).
+    type: string
+    pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9]*(-[a-z0-9]+)*:(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-SNAPSHOT)?$"
+  floatingRef:
+    description: >-
+      groupId:artifactId:N.x - resolves to the newest usable RELEASE within
+      major N at read time (SPEC section 4).
+    type: string
+    pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9]*(-[a-z0-9]+)*:(0|[1-9][0-9]*)\\.x$"
+  toolRef:
+    description: A tool on a service - floatingRef#toolName, e.g. finance:quotes-service:1.x#get_quotes.
+    type: string
+    pattern: "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9]*(-[a-z0-9]+)*:(0|[1-9][0-9]*)\\.x#[a-z][a-z0-9_]*$"
+  ref:
+    anyOf:
+      - $ref: "#/$defs/artifactRef"
+      - $ref: "#/$defs/versionRef"
+      - $ref: "#/$defs/floatingRef"
+  secretRef:
+    description: Reference to a secret held by the secrets service. Values never enter the registry.
+    type: string
+    pattern: "^secret://[a-z0-9][a-z0-9/_-]*$"
+  tag:
+    description: Lowercase; optional namespace, e.g. source:yahoo.
+    type: string
+    pattern: "^([a-z][a-z0-9-]*:)?[a-z0-9][a-z0-9._-]*$"
+    maxLength: 64
+  relatedItem:
+    type: object
+    required: [ref, relation]
+    additionalProperties: false
+    properties:
+      ref:
+        $ref: "#/$defs/ref"
+      relation:
+        description: artifactId of a relation entry, e.g. has-part.
+        $ref: "#/$defs/artifactId"
+  timezone:
+    description: IANA timezone name, e.g. America/Chicago. Required with every schedule.
+    type: string
+    pattern: "^(UTC|[A-Z][A-Za-z_]+(/[A-Z][A-Za-z0-9_+-]+)+)$"
+  trigger:
+    description: >-
+      When something runs. Exactly one form. Schedules are wall-clock rules,
+      so cron requires a timezone; run times are computed and stored in UTC.
+    oneOf:
+      - type: object
+        required: [cron, timezone]
+        additionalProperties: false
+        properties:
+          cron: { type: string, description: "5-field cron, e.g. '30 9 * * 1-5'" }
+          timezone: { $ref: "#/$defs/timezone" }
+      - type: object
+        required: [every]
+        additionalProperties: false
+        properties:
+          every: { type: string, pattern: "^[1-9][0-9]*(s|m|h|d)$" }
+      - type: object
+        required: [onDemand]
+        additionalProperties: false
+        properties:
+          onDemand: { const: true }
+      - type: object
+        required: [onEvent]
+        additionalProperties: false
+        properties:
+          onEvent: { type: string, description: "Event name, e.g. changedetection.price-change" }

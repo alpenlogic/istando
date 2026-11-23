@@ -1,0 +1,60 @@
+groupId: registry.kind
+artifactId: dataset
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: Documents a data collection that exists independently of HTG - location, format, record schema, access, retention. Never holds or governs the data.
+tags: [registry:reserved]
+contentType: text/markdown        # body = what the data means, caveats
+reserved: true
+metadataSchema:
+  type: object
+  required: [uri, format, recordSchemaRef, accessVia, retention]
+  additionalProperties: false
+  properties:
+    uri:
+      description: Location in the data store, e.g. s3://data/finance/quotes/.
+      type: string
+      pattern: "^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/[^\\s]*)?$"
+    format:
+      description: Physical file format. Records are always described by recordSchemaRef (JSON Schema), whatever the format.
+      enum: [jsonl, parquet, csv, json]
+    compression:
+      enum: [none, gzip, zstd, snappy]
+      default: none
+    recordSchemaRef:
+      description: Documents the record format (a schema entry). The data system enforces its own schema; HTG does not.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    sourceRef:
+      description: >-
+        Where this documentation is published from: the git entry holding the
+        data system's own definition. Entries with a source are regenerated
+        from it, never edited by hand.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    partitioning:
+      description: Path partition keys in order, Hive style (date=2026-11-23/ticker=…).
+      type: array
+      items: { type: string, pattern: "^[a-z][a-z0-9_]*$" }
+    accessVia:
+      description: >-
+        The service that reads and writes this dataset. Agents never get store
+        credentials; the store's own auth (S3 SigV4, secret in the secrets
+        service) lives with that service.
+      $ref: "registry:envelope:1.0.0#/$defs/floatingRef"
+    encryption:
+      description: How the store encrypts it at rest (descriptive; the store enforces it, not the registry).
+      enum: [none, kms]
+      default: kms
+    retention:
+      description: How long objects are kept, e.g. 90d, 2y, forever.
+      type: string
+      pattern: "^([1-9][0-9]*(d|w|m|y)|forever)$"
+indexed: [format, accessVia]
+refFields:
+  - { path: sourceRef, relation: generated-from, ref: version, targetKinds: ["registry.kind:git"] }
+  - { path: recordSchemaRef, relation: validated-by, ref: version, targetKinds: ["registry.kind:schema"] }
+  - { path: accessVia, relation: uses, ref: floating, targetKinds: ["registry.kind:service"] }
+searchable: [uri, format, body]
+maxBodyBytes: 16384
+promotion:
+  minRole: member
+  agentsMayPromote: true

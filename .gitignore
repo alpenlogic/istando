@@ -1,0 +1,14 @@
+# Local Claude Code settings (machine-specific; never commit)
+.claude/settings.local.json
+docs/reviews/
+
+# Private spec drafts: kept local, never in the public repo
+docs/SPEC.md
+docs/DESIGN.md
+docs/proposals/
+
+# Local databases and key material
+*.db
+*.db-wal
+*.db-shm
+*.key

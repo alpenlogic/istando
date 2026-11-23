@@ -1,0 +1,44 @@
+groupId: registry.kind
+artifactId: policy
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: Rules for a consuming system to apply - promotion, tool access, notification and the like. The registry stores them; it does not enforce them.
+tags: [registry:reserved]
+contentType: text/markdown        # body = rationale for humans and agents
+reserved: true
+metadataSchema:
+  type: object
+  required: [domain, rules]
+  properties:
+    domain:
+      description: Area the policy covers, e.g. promotion, tools, notify. Consumer-defined.
+      type: string
+      pattern: "^[a-z][a-z0-9-]*$"
+    rules:
+      description: Evaluated in order; first match wins; default deny.
+      type: array
+      minItems: 1
+      items:
+        type: object
+        required: [effect, action]
+        additionalProperties: false
+        properties:
+          effect:
+            description: >-
+              Guidance for the consuming system. require-approval means the
+              consumer asks a person before acting; HTG itself has no approvals.
+            enum: [allow, deny, require-approval]
+          action:
+            description: What the rule governs, e.g. promote, call-tool, send-notification.
+            type: string
+          match:
+            description: >-
+              Conditions on the subject, e.g. {kind: "registry.kind:task"}
+              or {tool: "gmail.*"}. Glob values allowed.
+            type: object
+indexed: [domain]
+searchable: [domain, body]
+maxBodyBytes: 65536
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false

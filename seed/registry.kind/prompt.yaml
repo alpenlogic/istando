@@ -1,0 +1,38 @@
+groupId: registry.kind
+artifactId: prompt
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A reusable prompt template with declared variables, used as a system prompt or task directions.
+tags: [registry:reserved]
+contentType: text/markdown        # body = template; variables as {{name}}
+reserved: true
+metadataSchema:
+  type: object
+  properties:
+    variables:
+      type: array
+      items:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            pattern: "^[a-z][a-z0-9_]*$"
+          description: { type: string }
+          required: { type: boolean, default: true }
+          default: { type: string }
+    role:
+      enum: [system, user]
+      default: system
+    modelHint:
+      description: Model the prompt was tuned for; informational.
+      type: string
+indexed: [role]
+searchable: [body]
+maxBodyBytes: 65536
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false
+# On write: every {{name}} in the body must be declared, and every declared
+# required variable must appear in the body.

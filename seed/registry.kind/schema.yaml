@@ -1,0 +1,39 @@
+groupId: registry.kind
+artifactId: schema
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A JSON Schema (draft 2020-12) used to validate task outputs, data-store records, or other entries.
+tags: [registry:reserved]
+contentType: application/json     # body = the JSON Schema itself
+reserved: true
+metadataSchema:
+  type: object
+  properties:
+    purpose:
+      description: data = documents records of an external data system or task outputs; config = validates HTG entries (json/yaml schemaRef).
+      enum: [data, config]
+      default: data
+    sourceRef:
+      description: >-
+        For purpose data - the git entry holding the owning system's schema
+        file. The entry is published from it and must match it.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    compatibility:
+      description: >-
+        Rule checked when promoting a new version against the previous release
+        of the same major: backward = new schema accepts all old documents.
+      enum: [backward, none]
+      default: backward     # REVIEW: enforce backward compatibility within a major?
+contentSchema:
+  description: >-
+    Body must be a JSON Schema 2020-12 document: meta-schema valid, compilable,
+    $refs local or to registry schemas only (DESIGN.md section 7, layer 1b).
+  dialect: https://json-schema.org/draft/2020-12/schema
+indexed: [purpose]
+refFields:
+  - { path: sourceRef, relation: generated-from, ref: version, targetKinds: ["registry.kind:git"] }
+searchable: [purpose, body]
+maxBodyBytes: 131072
+promotion:
+  minRole: member
+  agentsMayPromote: true

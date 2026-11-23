@@ -1,0 +1,81 @@
+# Example entries for review (not seeded). All should validate.
+---
+groupId: models
+artifactId: gpt-oss-120b
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:model
+summary: OpenAI's open-weight 120B model, run locally by Ollama on the M3 Max.
+tags: [local, default]
+name: gpt-oss:120b
+engine: ollama
+location: local
+contextWindow: 131072
+capabilities: [chat, tools, structured-output, reasoning]
+---
+groupId: models
+artifactId: qwen3-vl-235b-cloud
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:model
+summary: Qwen3-VL 235B served by Ollama's cloud; data leaves the machine.
+tags: [cloud]
+name: qwen3-vl:235b-cloud
+engine: ollama
+location: cloud
+provider: ollama
+capabilities: [chat, tools, vision]
+auth: { type: bearer, secretRef: "secret://ollama/cloud-key" }
+---
+groupId: finance
+artifactId: quotes-service
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:service
+summary: MCP service for stock quotes, wrapping the quote provider.
+tags: [source:yfinance]
+name: quotes
+transport: { type: http, uri: "http://192.168.64.1:8301/mcp" }
+runsOn: host
+auth: { type: bearer, secretRef: "secret://finance/quotes-mcp" }
+tools:
+  - { name: get_quotes, description: Latest price for one or more tickers., readOnly: true }
+egress: [query1.finance.yahoo.com]
+utility: yfinance
+sourceRef: finance:quotes-mcp-src:1.0.0
+---
+groupId: finance
+artifactId: quotes
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:dataset
+summary: Quote history captured by stocks-watch runs.
+tags: [timeseries]
+uri: s3://data/finance/quotes/
+format: parquet
+compression: zstd
+recordSchemaRef: finance:quote-record:1.0.0
+partitioning: [date]
+accessVia: data:data-service:1.x
+encryption: kms
+retention: 2y
+---
+groupId: finance
+artifactId: market-watcher
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:agent
+summary: Local agent that checks watch-list tickers against rules.
+tags: [finance]
+description: Checks watch-list tickers against price and volume rules and writes alerts.
+modelRef: models:gpt-oss-120b:1.0.0
+tools: ["finance:quotes-service:1.x#get_quotes"]
+limits: { maxTurns: 10, timeout: 5m }
+---
+groupId: finance
+artifactId: quotes-mcp-src
+version: 1.0.0
+kind: registry.kind:git
+summary: Go source of the quotes MCP service.
+tags: [lang:go]
+uri: https://github.com/example/lori-services.git
+commit: 3f9c2a1e0b7d4c5a6e8f9012ab34cd56ef7890ab
+path: quotes
+language: go
+entrypoint: "go run ./quotes --listen :8301"
+license: MIT

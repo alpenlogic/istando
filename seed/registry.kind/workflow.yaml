@@ -1,0 +1,59 @@
+groupId: registry.kind
+artifactId: workflow
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A flow of tasks (or nested workflows) as a DAG of steps, with conditions and data passed between steps.
+tags: [registry:reserved]
+contentType: text/markdown        # body = description and notes for humans and agents
+reserved: true
+metadataSchema:
+  type: object
+  required: [steps]
+  properties:
+    trigger:
+      description: Omitted = run on demand or as part of something else.
+      $ref: "registry:envelope:1.0.0#/$defs/trigger"
+    inputSchemaRef:
+      description: Schema of the workflow's input, pinned (consumes).
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    steps:
+      type: array
+      minItems: 1
+      items:
+        type: object
+        required: [id, ref]
+        additionalProperties: false
+        properties:
+          id:
+            type: string
+            pattern: "^[a-z][a-z0-9-]*$"
+          ref:
+            description: Task or nested workflow to run.
+            $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+          after:
+            description: Step ids that must finish first; empty = start immediately. Forms a DAG.
+            type: array
+            items: { type: string }
+          when:
+            description: >-
+              CEL boolean expression over earlier step outputs and workflow input,
+              e.g. size(steps.scan.output.movers) > 0 (rule W1).
+            type: string
+          input:
+            description: 'Map of input field to CEL expression, e.g. {"tickers": "steps.scan.output.movers"} (rule W1).'
+            type: object
+    output:
+      type: object
+      properties:
+        schemaRef:
+          $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+indexed: []
+refFields:
+  - { path: "steps[].ref", relation: has-part, ref: version, targetKinds: ["registry.kind:task", "registry.kind:workflow"] }
+  - { path: inputSchemaRef, relation: consumes, ref: version, targetKinds: ["registry.kind:schema"] }
+  - { path: output.schemaRef, relation: produces, ref: version, targetKinds: ["registry.kind:schema"] }
+searchable: [body]
+maxBodyBytes: 65536
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false

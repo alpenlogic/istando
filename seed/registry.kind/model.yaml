@@ -1,0 +1,65 @@
+groupId: registry.kind
+artifactId: model
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A model an agent can run, and where it runs (local or cloud).
+tags: [registry:reserved]
+contentType: text/markdown        # body = notes: strengths, quirks, test results
+reserved: true
+metadataSchema:
+  type: object
+  required: [name, engine, location, capabilities]
+  additionalProperties: false
+  properties:
+    name:
+      description: Name as the engine knows it, e.g. gpt-oss:120b.
+      type: string
+      minLength: 1
+    engine:
+      description: Engine key, e.g. ollama, anthropic, openai.
+      type: string
+      pattern: "^[a-z][a-z0-9-]*$"
+    location:
+      description: >-
+        local = inference on this machine; cloud = data leaves the machine.
+        Ollama models tagged -cloud / :cloud are cloud.
+      enum: [local, cloud]
+    provider:
+      description: Who runs inference when location is cloud, e.g. anthropic, openai, ollama.
+      type: string
+    endpoint:
+      description: API base URI; omitted = the engine's default.
+      type: string
+      format: uri
+    contextWindow:
+      type: integer
+      minimum: 1
+    capabilities:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      items:
+        enum: [chat, tools, structured-output, reasoning, vision, embeddings, code]
+    auth:
+      description: Required when location is cloud.
+      $ref: "#/$defs/auth"
+  allOf:
+    - if: { properties: { location: { const: cloud } } }
+      then: { required: [provider, auth] }
+  $defs:
+    auth:
+      type: object
+      required: [type]
+      additionalProperties: false
+      properties:
+        type: { enum: [none, bearer, api-key-header] }
+        secretRef: { $ref: "registry:envelope:1.0.0#/$defs/secretRef" }
+      allOf:
+        - if: { properties: { type: { not: { const: none } } } }
+          then: { required: [secretRef] }
+indexed: [engine, location, capabilities]
+searchable: [name, engine, capabilities]
+maxBodyBytes: 16384
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false

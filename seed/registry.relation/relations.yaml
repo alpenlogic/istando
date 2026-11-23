@@ -1,0 +1,123 @@
+# Starting relation entries (kind: relation), as a YAML stream.
+# Inverse names are display names for the object side, not separate entries.
+---
+groupId: registry.relation
+artifactId: requires
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject cannot run or be used without the object.
+inverse: required-by
+scope: either
+allowCycles: false
+---
+groupId: registry.relation
+artifactId: uses
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject makes use of the object when available.
+inverse: used-by
+scope: either
+allowCycles: false
+---
+groupId: registry.relation
+artifactId: has-part
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Object is a component of the subject, e.g. a skill in an agent or a task in a workflow.
+inverse: part-of
+scope: either
+subjectKinds: ["registry.kind:workflow", "registry.kind:agent", "registry.kind:task"]
+allowCycles: false
+---
+groupId: registry.relation
+artifactId: validated-by
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject's content or output is validated by the object schema.
+inverse: validates
+scope: either
+objectKinds: ["registry.kind:schema"]
+---
+groupId: registry.relation
+artifactId: produces
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject writes results conforming to the object schema.
+inverse: produced-by
+scope: either
+subjectKinds: ["registry.kind:task", "registry.kind:workflow", "registry.kind:service", "registry.kind:git"]
+objectKinds: ["registry.kind:schema"]
+---
+groupId: registry.relation
+artifactId: consumes
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject reads data conforming to the object schema.
+inverse: consumed-by
+scope: either
+subjectKinds: ["registry.kind:task", "registry.kind:workflow", "registry.kind:agent", "registry.kind:service", "registry.kind:git"]
+objectKinds: ["registry.kind:schema"]
+---
+groupId: registry.relation
+artifactId: prompted-by
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject uses the object prompt.
+inverse: prompts
+scope: version
+objectKinds: ["registry.kind:prompt"]
+---
+groupId: registry.relation
+artifactId: governed-by
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: The object policy applies to the subject.
+inverse: governs
+scope: artifact
+objectKinds: ["registry.kind:policy"]
+---
+groupId: registry.relation
+artifactId: supersedes
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject replaces the object; agents should prefer the subject.
+inverse: superseded-by
+scope: artifact
+allowCycles: false
+---
+groupId: registry.relation
+artifactId: related-to
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: General association worth knowing about.
+symmetric: true
+scope: artifact
+allowCycles: true
+---
+groupId: registry.relation
+artifactId: describes
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject is the interface description of the object, e.g. an openapi entry describing a service or a utility.
+inverse: described-by
+scope: artifact
+subjectKinds: ["registry.kind:openapi", "registry.kind:schema"]
+---
+groupId: registry.relation
+artifactId: generated-from
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: Subject was generated or published from the object, e.g. operator TOML from a task, or schema documentation from the owning system's git source.
+inverse: generates
+scope: version
+subjectKinds: ["registry.kind:toml", "registry.kind:schema", "registry.kind:dataset"]
+---
+groupId: registry.relation
+artifactId: implemented-by
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:relation
+summary: The object git entry holds the code for the subject service.
+inverse: implements
+scope: version
+subjectKinds: ["registry.kind:service"]
+objectKinds: ["registry.kind:git"]

@@ -1,0 +1,25 @@
+groupId: registry.kind
+artifactId: yaml
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A YAML document, optionally validated by a schema entry - configuration and structured data meant to be read by people.
+tags: [registry:reserved]
+contentType: application/yaml
+reserved: true
+metadataSchema:
+  type: object
+  additionalProperties: false
+  properties:
+    schemaRef:
+      description: When set, the parsed body is validated against this JSON Schema on every write.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+indexed: []
+refFields:
+  - { path: schemaRef, relation: validated-by, ref: version, targetKinds: ["registry.kind:schema"] }
+maxBodyBytes: 131072
+promotion:
+  minRole: member
+  agentsMayPromote: true
+# Strict YAML rules apply (DESIGN.md section 7, layer 1b): YAML 1.2, single document,
+# no duplicate keys, no anchors or aliases, no custom tags.
+# Reminder: registry data is not private; private data belongs in the data store.

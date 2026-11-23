@@ -1,0 +1,44 @@
+groupId: registry.kind
+artifactId: openapi
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: An OpenAPI 3.1+ description of an HTTP API - a utility's API, a provided service's HTTP surface, or an external API we call.
+tags: [registry:reserved]
+contentType: [application/yaml, application/json]
+reserved: true
+metadataSchema:
+  type: object
+  required: [openapiVersion, role]
+  additionalProperties: false
+  properties:
+    openapiVersion:
+      description: Copied from the document's openapi field on write; must match it.
+      type: string
+      pattern: "^3\\.(1|2)\\.[0-9]+$"
+    role:
+      description: >-
+        provided = an API we run; consumed = an external API we call.
+      enum: [provided, consumed]
+    baseUri:
+      description: Server URI to use, when the document lists several or none.
+      type: string
+      format: uri
+    describesRef:
+      description: The service this document describes (floating within a major).
+      $ref: "registry:envelope:1.0.0#/$defs/floatingRef"
+    upstream:
+      description: For consumed APIs - where the document came from (vendor URL, version), for refresh checks.
+      type: string
+indexed: [role, openapiVersion]
+refFields:
+  - { path: describesRef, relation: describes, ref: floating, targetKinds: ["registry.kind:service"] }
+searchable: [role, body]
+maxBodyBytes: 524288
+promotion:
+  minRole: member
+  agentsMayPromote: true
+# Validation (DESIGN.md section 7, layer 1b): parse per its contentType; openapi
+# field 3.1.x or 3.2.x (3.0 and Swagger 2.0 rejected - convert first);
+# validate against the OpenAPI meta-schema for that version; resolve and
+# compile every schema (3.1 schemas are JSON Schema 2020-12, the same as the
+# schema kind); $refs local or to registry entries only, never remote.

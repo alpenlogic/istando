@@ -1,0 +1,64 @@
+groupId: registry.kind
+artifactId: git
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: Points to code in a git repository - where it is, which commit, how to run it, and its typed inputs and outputs. HTG never stores or runs code.
+tags: [registry:reserved]
+contentType: text/markdown        # body = usage notes for agents and people
+reserved: true
+metadataSchema:
+  type: object
+  required: [uri, commit, language]
+  additionalProperties: false
+  properties:
+    uri:
+      description: >-
+        Repository URI - https://, ssh://, or scp-style git@host:path. No
+        credentials: no user:token@, no query string, no fragment (rule G1).
+        Private repositories use credentialRef.
+      type: string
+      pattern: "^(https://[^/@:?#\\s]+(:[0-9]+)?/[^\\s@?#]+|ssh://([a-z_][a-z0-9_-]*@)?[^/@:?#\\s]+(:[0-9]+)?/[^\\s@?#]+|[a-z_][a-z0-9_-]*@[^/@:?#\\s]+:[^\\s@?#]+)$"
+    commit:
+      description: >-
+        Full commit SHA (40 hex, or 64 for SHA-256 repositories). Required on
+        RELEASE; a SNAPSHOT may name a branch instead (rule G1).
+      type: string
+      pattern: "^([0-9a-f]{40}|[0-9a-f]{64}|[A-Za-z0-9._/-]{1,200})$"
+    path:
+      description: >-
+        Directory within the repository, relative; omitted = repository root.
+        ".." segments are rejected by rule G1 (Go), since the pattern must
+        stay RE2-compatible (no lookahead).
+      type: string
+      pattern: "^[^/\\s][^\\s]*$"
+    credentialRef:
+      description: >-
+        Secret the consumer uses to fetch a private repository, resolved from
+        the consumer's own secrets manager at fetch time. HTG holds only the
+        reference.
+      $ref: "registry:envelope:1.0.0#/$defs/secretRef"
+    language:
+      type: string
+      pattern: "^[a-z][a-z0-9+#.-]*$"
+    entrypoint:
+      description: How to run or call it, e.g. "go run ./cmd/parse --in <file>".
+      type: string
+      maxLength: 500
+    inputSchemaRef:
+      description: Schema of its input, pinned (consumes).
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    outputSchemaRef:
+      description: Schema of its output, pinned (produces).
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    license:
+      description: SPDX license identifier, e.g. MIT, Apache-2.0.
+      type: string
+indexed: [language, license]
+refFields:
+  - { path: inputSchemaRef, relation: consumes, ref: version, targetKinds: ["registry.kind:schema"] }
+  - { path: outputSchemaRef, relation: produces, ref: version, targetKinds: ["registry.kind:schema"] }
+searchable: [language, entrypoint, body]
+maxBodyBytes: 16384
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false     # points at code agents may run

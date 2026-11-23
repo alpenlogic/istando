@@ -1,0 +1,23 @@
+groupId: registry.kind
+artifactId: json
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A JSON document, optionally validated by a schema entry - watch lists, rule sets, configuration.
+tags: [registry:reserved]
+contentType: application/json
+reserved: true
+metadataSchema:
+  type: object
+  properties:
+    schemaRef:
+      description: When set, the body is validated against this schema on every write.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+indexed: []
+refFields:
+  - { path: schemaRef, relation: validated-by, ref: version, targetKinds: ["registry.kind:schema"] }
+maxBodyBytes: 131072
+promotion:
+  minRole: member
+  agentsMayPromote: true
+# Reminder: registry data is not private. Holdings, purchases and other
+# private data belong in the data store, not in json entries.

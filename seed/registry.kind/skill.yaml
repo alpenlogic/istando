@@ -1,0 +1,32 @@
+groupId: registry.kind
+artifactId: skill
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A skill in agentskills.io form - a name, a description of when to use it, and Markdown instructions.
+tags: [registry:reserved]
+contentType: text/markdown        # body = SKILL.md instructions
+reserved: true
+metadataSchema:
+  type: object
+  required: [description]
+  properties:
+    name:
+      description: Display name; defaults to artifactId. Exported as the SKILL.md name.
+      type: string
+    description:
+      description: When to use this skill. Exported as the SKILL.md description; agents choose skills by it.
+      type: string
+      maxLength: 1024
+    allowedTools:
+      description: MCP tools the skill expects to call.
+      type: array
+      uniqueItems: true
+      items: { type: string }
+indexed: []
+searchable: [name, description]
+maxBodyBytes: 65536
+promotion:
+  minRole: maintainer
+  agentsMayPromote: false
+# Note: export to a SKILL.md directory (for Discobox skills sources or
+# OpenJarvis) is generated from this entry; the registry stays the source.

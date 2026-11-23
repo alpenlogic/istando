@@ -1,0 +1,30 @@
+groupId: registry.kind
+artifactId: toml
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A generated TOML document, such as an OpenJarvis operator manifest; never hand-edited.
+tags: [registry:reserved]
+contentType: application/toml
+reserved: true
+metadataSchema:
+  type: object
+  required: [generatedFrom, generator]
+  properties:
+    generatedFrom:
+      description: Entry this file was generated from, e.g. a task release.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+    generator:
+      description: Generator name and version, e.g. openjarvis-operator@0.1.0.
+      type: string
+    target:
+      description: Consumer, e.g. openjarvis.
+      type: string
+indexed: [target]
+refFields:
+  - { path: generatedFrom, relation: generated-from, ref: version }
+maxBodyBytes: 131072
+promotion:
+  minRole: generator
+  agentsMayPromote: false
+# Writes are accepted only from generators; registry.update_snapshot by a
+# person or agent is refused for this kind.
