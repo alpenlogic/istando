@@ -66,9 +66,18 @@ func where(path string) string {
 }
 
 // MACInput is what content_mac covers (DESIGN section 6, entry storage):
-// canonical JSON of {metadata, summary}, a 0x00 byte, then the body. A nil
-// metadata or empty summary is encoded as null.
-func MACInput(metadata any, summary string, body []byte) ([]byte, error) {
+// canonical JSON of {metadata, summary}, a 0x00 byte, then the body. The
+// separator is unambiguous because canonical JSON never contains a raw NUL.
+// Missing metadata (nil or an empty map) is encoded as {}, so an entry has
+// one MAC however it arrived; an empty summary is encoded as null.
+//
+// The MAC binds content, not location: the same metadata, summary and body
+// at two coordinates have the same MAC. That is what tombstones need
+// (proving which text was purged), and coordinates are stored beside it.
+func MACInput(metadata map[string]any, summary string, body []byte) ([]byte, error) {
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
 	head := map[string]any{"metadata": metadata, "summary": nil}
 	if summary != "" {
 		head["summary"] = summary

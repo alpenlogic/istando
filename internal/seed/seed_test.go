@@ -207,6 +207,83 @@ func TestLoadLeavesPromotedAlone(t *testing.T) {
 	}
 }
 
+func TestLoadTagOnlyChange(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	keys := testKeys(t)
+	s, _ := Parse(htg.SeedFS)
+	if _, err := Load(ctx, st, keys, s); err != nil {
+		t.Fatal(err)
+	}
+	s.Kinds[1].Tags = append(s.Kinds[1].Tags, "stable")
+	res, err := Load(ctx, st, keys, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Updated) != 1 || res.Updated[0] != s.Kinds[1].Coord() {
+		t.Fatalf("updated = %v", res.Updated)
+	}
+	var tags, revs int
+	st.DB.QueryRow(`SELECT count(*) FROM tag WHERE tag = 'stable'`).Scan(&tags)
+	st.DB.QueryRow(`SELECT count(*) FROM revision`).Scan(&revs)
+	if tags != 1 || revs != 30 {
+		t.Fatalf("stable tags %d, revisions %d; want 1, 30", tags, revs)
+	}
+}
+
+func TestLoadVersionBump(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	keys := testKeys(t)
+	s, _ := Parse(htg.SeedFS)
+	if _, err := Load(ctx, st, keys, s); err != nil {
+		t.Fatal(err)
+	}
+	// Bump registry.kind:kind itself and one relation.
+	s.Kinds[0].Version.Minor = 1
+	s.Relations[0].Version.Minor = 1
+	res, err := Load(ctx, st, keys, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Created) != 2 {
+		t.Fatalf("created = %v", res.Created)
+	}
+	var versions, selfPinned, pinnedToNew int
+	st.DB.QueryRow(`SELECT count(*) FROM version`).Scan(&versions)
+	st.DB.QueryRow(`SELECT count(*) FROM version WHERE kind_version_pk = pk`).Scan(&selfPinned)
+	// Entries written in this load pin the new kind:kind SNAPSHOT.
+	st.DB.QueryRow(`SELECT count(*) FROM version v JOIN version k ON k.pk = v.kind_version_pk
+		WHERE k.minor = 1 AND k.artifact_pk = (SELECT pk FROM artifact WHERE group_id = 'registry.kind' AND artifact_id = 'kind')`).Scan(&pinnedToNew)
+	if versions != 32 || selfPinned != 2 || pinnedToNew != 1 {
+		t.Fatalf("versions %d, self-pinned %d, pinned to new kind %d; want 32, 2, 1", versions, selfPinned, pinnedToNew)
+	}
+}
+
+func TestLoadAfterKeyRotation(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	old := testKeys(t)
+	s, _ := Parse(htg.SeedFS)
+	if _, err := Load(ctx, st, old, s); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := mac.NewKeyring("test-2", bytes.Repeat([]byte{8}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rotated.AddVerifyOnly("test-1", bytes.Repeat([]byte{7}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Load(ctx, st, rotated, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Unchanged) != 30 {
+		t.Fatalf("after rotation: %+v", res)
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	base := map[string]string{}
 	for _, name := range []string{"seed/envelope.yaml"} {

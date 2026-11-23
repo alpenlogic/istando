@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"fmt"
 	"net/url"
+	"strings"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite with FTS5
 )
@@ -28,7 +29,11 @@ type Store struct {
 // stored in the file, so they must not depend on a one-off Exec. Every
 // transaction starts with BEGIN IMMEDIATE, so check-then-write operations
 // hold the write lock from their first read.
-func dsn(path string) string {
+func dsn(path string) (string, error) {
+	// The path is the opaque part of a file: URI; '?' and '#' would end it.
+	if strings.ContainsAny(path, "?#") {
+		return "", fmt.Errorf("store: database path %q must not contain '?' or '#'", path)
+	}
 	q := url.Values{}
 	for _, p := range []string{
 		"foreign_keys(1)",
@@ -39,13 +44,17 @@ func dsn(path string) string {
 		q.Add("_pragma", p)
 	}
 	q.Set("_txlock", "immediate")
-	return "file:" + path + "?" + q.Encode()
+	return "file:" + path + "?" + q.Encode(), nil
 }
 
 // Open opens (creating if needed) the database at path and applies the
 // schema if it is new.
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sql.Open("sqlite", dsn(path))
+	d, err := dsn(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", d)
 	if err != nil {
 		return nil, err
 	}
@@ -80,14 +89,27 @@ func (s *Store) migrate(ctx context.Context) error {
 }
 
 // Tx runs fn in a BEGIN IMMEDIATE transaction, committing if fn returns nil.
+// It takes the write lock, so use it for writes only; reads go through
+// s.DB directly (WAL readers don't wait for the writer). The transaction is
+// rolled back if fn fails or panics, so a recovered panic never leaves the
+// write lock held on a pooled connection.
 func (s *Store) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			tx.Rollback()
+		}
+	}()
 	if err := fn(tx); err != nil {
-		tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }

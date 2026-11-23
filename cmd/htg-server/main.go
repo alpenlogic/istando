@@ -30,7 +30,7 @@ func main() {
 
 func run() error {
 	dbPath := flag.String("db", "htg.db", "path to the registry database")
-	keyFile := flag.String("mac-key-file", "", `file holding "<key-id> <hex key>" for content MACs (mode 600)`)
+	keyFile := flag.String("mac-key-file", "", `content-MAC key file, lines "current|verify <key-id> <hex key>" (mode 600)`)
 	listen := flag.String("listen", "127.0.0.1:8740", "address to listen on (loopback or a named bridge address; never all interfaces)")
 	flag.Parse()
 

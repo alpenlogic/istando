@@ -1,7 +1,9 @@
 // Package seed loads the reserved kinds and relations into an empty or
 // existing registry. Seed entries are SNAPSHOTs: they are created if
 // missing, updated as a new revision if their summary or metadata changed,
-// and never touched once promoted.
+// retagged if only their tags changed, and never touched once promoted.
+// When the seed moves an entry to a new version, the new SNAPSHOT is
+// created beside the existing versions.
 //
 // Kind and relation entries are metadata only (DESIGN section 6, entry
 // storage): each seed document is split into envelope fields, stored in
@@ -262,7 +264,7 @@ func expectExactly(group string, got []*Entry, want []string) error {
 // Result reports what Load did, by coordinate.
 type Result struct {
 	Created, Updated, Unchanged []string
-	// Promoted lists seed entries already promoted whose seed text differs.
+	// Promoted lists seed entries already promoted whose seed differs.
 	// They are left alone: released content is immutable.
 	Promoted []string
 }
@@ -314,7 +316,10 @@ func (l *loader) entry(e *Entry) error {
 		e.GroupID, e.ArtifactID).Scan(&artifactPK)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return l.create(e)
+		if artifactPK, err = l.createArtifact(e); err != nil {
+			return err
+		}
+		return l.createVersion(e, artifactPK)
 	case err != nil:
 		return err
 	}
@@ -331,7 +336,8 @@ func (l *loader) entry(e *Entry) error {
 	).Scan(&versionPK, &rev, &state, &contentMAC, &macKeyID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("artifact exists without version %s; not overwriting", e.Version)
+		// The seed moved to a new version: add it beside the old ones.
+		return l.createVersion(e, artifactPK)
 	case err != nil:
 		return err
 	}
@@ -339,15 +345,57 @@ func (l *loader) entry(e *Entry) error {
 	if err != nil {
 		return err
 	}
-	if l.keys.Verify(macKeyID, contentMAC, in) {
+	sameContent := l.keys.Verify(macKeyID, contentMAC, in)
+	sameTags, err := l.sameTags(e, versionPK)
+	if err != nil {
+		return err
+	}
+	switch {
+	case sameContent && sameTags:
 		l.res.Unchanged = append(l.res.Unchanged, e.Coord())
-		return l.rememberPin(e, versionPK)
-	}
-	if state != "snapshot" {
+	case state != "snapshot":
 		l.res.Promoted = append(l.res.Promoted, e.Coord())
-		return l.rememberPin(e, versionPK)
+	case sameContent:
+		// Tags are per version and not part of the content: no new revision.
+		if err := l.writeTags(e, versionPK); err != nil {
+			return err
+		}
+		l.res.Updated = append(l.res.Updated, e.Coord())
+	default:
+		return l.update(e, versionPK, rev)
 	}
-	return l.update(e, versionPK, rev)
+	return l.rememberPin(e, versionPK)
+}
+
+func (l *loader) sameTags(e *Entry, versionPK int64) (bool, error) {
+	rows, err := l.tx.QueryContext(l.ctx, `SELECT tag FROM tag WHERE version_pk = ? ORDER BY tag`, versionPK)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var have []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return false, err
+		}
+		have = append(have, t)
+	}
+	want := slices.Sorted(slices.Values(e.Tags))
+	return slices.Equal(have, want), rows.Err()
+}
+
+// writeTags replaces a version's tags with e's.
+func (l *loader) writeTags(e *Entry, versionPK int64) error {
+	if _, err := l.exec(`DELETE FROM tag WHERE version_pk = ?`, versionPK); err != nil {
+		return err
+	}
+	for _, t := range e.Tags {
+		if _, err := l.exec(`INSERT INTO tag (version_pk, tag) VALUES (?, ?)`, versionPK, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (l *loader) rememberPin(e *Entry, versionPK int64) error {
@@ -376,22 +424,29 @@ func (l *loader) kindRefs(e *Entry) (kindPK sql.NullInt64, pin sql.NullInt64, er
 	return kindPK, sql.NullInt64{Int64: pinPK, Valid: true}, nil
 }
 
-func (l *loader) create(e *Entry) error {
-	kindPK, pin, err := l.kindRefs(e)
+func (l *loader) createArtifact(e *Entry) (int64, error) {
+	kindPK, _, err := l.kindRefs(e)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	r, err := l.exec(`INSERT INTO artifact (group_id, artifact_id, kind_pk, created_by_pk) VALUES (?, ?, ?, ?)`,
 		e.GroupID, e.ArtifactID, kindPK, l.actor)
 	if err != nil {
+		return 0, err
+	}
+	return r.LastInsertId()
+}
+
+func (l *loader) createVersion(e *Entry, artifactPK int64) error {
+	_, pin, err := l.kindRefs(e)
+	if err != nil {
 		return err
 	}
-	artifactPK, _ := r.LastInsertId()
 	meta, sum, keyID, err := l.sums(e)
 	if err != nil {
 		return err
 	}
-	r, err = l.exec(`
+	r, err := l.exec(`
 		INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, kind_version_pk,
 		                     summary, content_type, metadata, content, content_mac, mac_key_id, created_by_pk)
 		VALUES (?, ?, ?, ?, 1, 'snapshot', ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -429,9 +484,6 @@ func (l *loader) update(e *Entry, versionPK, baseRev int64) error {
 	if n, _ := r.RowsAffected(); n != 1 {
 		return errors.New("stale revision")
 	}
-	if _, err := l.exec(`DELETE FROM tag WHERE version_pk = ?`, versionPK); err != nil {
-		return err
-	}
 	if _, err := l.exec(`DELETE FROM search_text WHERE version_pk = ?`, versionPK); err != nil {
 		return err
 	}
@@ -467,10 +519,8 @@ func (l *loader) writeDerived(e *Entry, versionPK, rev int64, meta []byte, sum, 
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, versionPK, rev, string(meta), emptyBody, sum, keyID, l.actor); err != nil {
 		return err
 	}
-	for _, t := range e.Tags {
-		if _, err := l.exec(`INSERT INTO tag (version_pk, tag) VALUES (?, ?)`, versionPK, t); err != nil {
-			return err
-		}
+	if err := l.writeTags(e, versionPK); err != nil {
+		return err
 	}
 	// Kind and relation entries declare no searchable fields; their
 	// coordinate and summary are what text search sees.

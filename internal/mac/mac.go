@@ -54,8 +54,11 @@ func (k *Keyring) add(id string, key []byte) error {
 	return nil
 }
 
-// LoadKeyFile reads a key file holding a single line "<key-id> <hex key>".
-// The file must not be readable by group or others.
+// LoadKeyFile reads a key file. Each line is "current <key-id> <hex key>"
+// or "verify <key-id> <hex key>"; exactly one line is current. Verify-only
+// keys are retired keys kept as long as any stored MAC uses them. Blank
+// lines and lines starting with # are ignored. The file must not be
+// readable by group or others.
 func LoadKeyFile(path string) (*Keyring, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -68,16 +71,51 @@ func LoadKeyFile(path string) (*Keyring, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mac: key file: %w", err)
 	}
-	id, hexKey, ok := strings.Cut(strings.TrimSpace(string(b)), " ")
-	if !ok {
-		return nil, errors.New("mac: key file: want \"<key-id> <hex key>\"")
+	type entry struct {
+		id  string
+		key []byte
 	}
-	key, err := hex.DecodeString(strings.TrimSpace(hexKey))
+	var current *entry
+	var verify []entry
+	for i, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		// Errors name the line, never echo it: it holds key material.
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			return nil, fmt.Errorf("mac: key file line %d: want \"current|verify <key-id> <hex key>\"", i+1)
+		}
+		key, err := hex.DecodeString(f[2])
+		if err != nil {
+			return nil, fmt.Errorf("mac: key file line %d: key is not hex", i+1)
+		}
+		switch f[0] {
+		case "current":
+			if current != nil {
+				return nil, fmt.Errorf("mac: key file line %d: more than one current key", i+1)
+			}
+			current = &entry{f[1], key}
+		case "verify":
+			verify = append(verify, entry{f[1], key})
+		default:
+			return nil, fmt.Errorf("mac: key file line %d: want \"current\" or \"verify\"", i+1)
+		}
+	}
+	if current == nil {
+		return nil, errors.New("mac: key file: no current key")
+	}
+	k, err := NewKeyring(current.id, current.key)
 	if err != nil {
-		// Never echo the file contents.
-		return nil, errors.New("mac: key file: key is not hex")
+		return nil, err
 	}
-	return NewKeyring(id, key)
+	for _, v := range verify {
+		if err := k.AddVerifyOnly(v.id, v.key); err != nil {
+			return nil, err
+		}
+	}
+	return k, nil
 }
 
 // CurrentID is the id of the signing key.

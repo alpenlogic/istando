@@ -48,8 +48,9 @@ Requires Go 1.27.
 ```sh
 go test ./...
 
-# A content-MAC key: one line, "<key-id> <hex key>", readable only by you.
-(umask 077; echo "dev-1 $(openssl rand -hex 32)" > mac.key)
+# Content-MAC keys, readable only by you. One "current" key signs; after a
+# rotation, keep old keys as "verify" lines so existing MACs still check.
+(umask 077; echo "current dev-1 $(openssl rand -hex 32)" > mac.key)
 
 go run ./cmd/htg-server -db htg.db -mac-key-file mac.key
 curl http://127.0.0.1:8740/v1/health

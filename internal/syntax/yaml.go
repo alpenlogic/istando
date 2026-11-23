@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -94,7 +97,15 @@ func checkNode(n *yaml.Node, path string, depth int) error {
 	}
 	if n.Kind == yaml.ScalarNode && n.Tag == "!!timestamp" {
 		// Keep dates as written: they are compared and hashed as text.
+		// (A date used as a mapping key is rejected before this, as a
+		// non-string key.)
 		n.Tag = "!!str"
+	}
+	if n.Kind == yaml.ScalarNode && (n.Tag == "!!int" || n.Tag == "!!float") &&
+		n.Style == 0 && intLiteral.MatchString(n.Value) && !intInRange(n.Value) {
+		// The decoder resolves an out-of-range integer as a float and
+		// silently loses digits.
+		return &Error{Rule: "yaml.int-range", Path: path, Line: n.Line, Msg: "integer out of 64-bit range"}
 	}
 	if n.Kind != yaml.DocumentNode && n.Tag != "" && !standardTags[n.Tag] {
 		return &Error{Rule: "yaml.tag", Path: path, Line: n.Line, Msg: "custom tags are not allowed"}
@@ -136,6 +147,19 @@ func checkNode(n *yaml.Node, path string, depth int) error {
 		}
 	}
 	return nil
+}
+
+// intLiteral matches YAML 1.2 core-schema integer literals.
+var intLiteral = regexp.MustCompile(`^([-+]?[0-9_]+|0x[0-9a-fA-F_]+|0o[0-7_]+)$`)
+
+// intInRange reports whether a YAML 1.2 integer fits int64 or uint64.
+func intInRange(s string) bool {
+	s = strings.ReplaceAll(s, "_", "")
+	if _, err := strconv.ParseInt(s, 0, 64); err == nil {
+		return true
+	}
+	_, err := strconv.ParseUint(strings.TrimPrefix(s, "+"), 0, 64)
+	return err == nil
 }
 
 // SplitYAMLStream splits a multi-document YAML file on "---" separator lines

@@ -2,6 +2,7 @@ package mac
 
 import (
 	"bytes"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,26 +48,59 @@ func TestKeyring(t *testing.T) {
 }
 
 func TestLoadKeyFile(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "key")
-	line := "dev-1 " + strings.Repeat("ab", 32) + "\n"
-	if err := os.WriteFile(p, []byte(line), 0o644); err != nil {
-		t.Fatal(err)
+	p := filepath.Join(t.TempDir(), "key")
+	k1, k2 := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	write := func(body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(p, mode)
 	}
+
+	write("current dev-1 "+k1+"\n", 0o644)
 	if _, err := LoadKeyFile(p); err == nil {
 		t.Error("world-readable key file accepted")
 	}
-	os.Chmod(p, 0o600)
+
+	write("# keys\n\ncurrent dev-2 "+k2+"\nverify dev-1 "+k1+"\n", 0o600)
 	kr, err := LoadKeyFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kr.CurrentID() != "dev-1" {
-		t.Errorf("id = %q", kr.CurrentID())
+	if kr.CurrentID() != "dev-2" {
+		t.Errorf("current = %q", kr.CurrentID())
 	}
-	os.WriteFile(p, []byte("dev-1 not-hex-SECRET"), 0o600)
-	_, err = LoadKeyFile(p)
-	if err == nil || strings.Contains(err.Error(), "SECRET") {
-		t.Errorf("bad key error = %v (must not echo contents)", err)
+	// A MAC made before rotation still verifies.
+	old, _ := NewKeyring("dev-1", mustHex(t, k1))
+	sum, id := old.Sum([]byte("x"))
+	if !kr.Verify(id, sum, []byte("x")) {
+		t.Error("verify-only key does not verify")
 	}
+
+	for _, bad := range []string{
+		"verify dev-1 " + k1 + "\n",                            // no current key
+		"current dev-1 " + k1 + "\ncurrent dev-2 " + k2 + "\n", // two current keys
+		"current dev-1 " + k1 + "\nverify dev-1 " + k2 + "\n",  // duplicate id
+		"dev-1 " + k1 + "\n",                                   // old format
+		"current dev-1 not-hex-SECRET\n",                       // bad hex
+		"retired dev-1 " + k1 + "\ncurrent dev-2 " + k2 + "\n", // unknown role
+	} {
+		write(bad, 0o600)
+		_, err := LoadKeyFile(p)
+		if err == nil {
+			t.Errorf("accepted %q", bad)
+		} else if strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), k1) {
+			t.Errorf("error echoes key material: %v", err)
+		}
+	}
+}
+
+func mustHex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

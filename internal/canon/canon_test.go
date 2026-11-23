@@ -39,4 +39,9 @@ func TestMACInput(t *testing.T) {
 	if want := "{\"metadata\":{\"scope\":\"either\"},\"summary\":null}\x00body"; string(got) != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
+	a, _ := MACInput(nil, "s", nil)
+	b, _ := MACInput(map[string]any{}, "s", []byte{})
+	if string(a) != string(b) {
+		t.Fatalf("nil and empty metadata differ: %q vs %q", a, b)
+	}
 }
