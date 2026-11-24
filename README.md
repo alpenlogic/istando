@@ -27,8 +27,8 @@ Beta 1 is under construction, built in seven milestones:
 | 3 | Snapshot and promotion lifecycle, permissions | Done |
 | 4 | Search | Done |
 | 5 | `get` and `resolve` | Done |
-| 6 | REST API and MCP server | Next |
-| 7 | `istando` CLI | |
+| 6 | REST API and MCP server | Done |
+| 7 | `istando` CLI | Next |
 
 Working today:
 
@@ -53,12 +53,24 @@ Working today:
 - `get` by exact, floating (`g:a:1.x`) or artifact coordinate, with the
   entry's neighborhood; `resolve` for the exact versions an entry depends
   on, with version conflicts and yanked or purged dependencies reported.
+- tags (on a release too, for labels such as `stable`) and manual edges
+  (`related-to`, `supersedes`, `governed-by`), under the same permission
+  rules as writes;
+- a REST API on `istando-server`, authenticated by bearer token, that
+  mirrors the MCP tools one to one (the routes are listed in
+  `internal/api`);
+- `istando-mcp`, the MCP server an agent runs over stdio: it holds the
+  agent's token, calls the REST API, and never touches the database.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `cmd/istando-server` | The registry service, the only process that opens the database |
+| `cmd/istando-mcp` | The MCP server for agents, a thin shim over the REST API |
+| `internal/api` | REST wire types and client |
+| `internal/server` | REST handlers |
+| `internal/mcp` | MCP protocol and tools |
 | `internal/registry` | Lifecycle and permissions: principals, tokens, roles, SNAPSHOTs, promotion, status |
 | `internal/validate` | Validation layers 1-3 and the cross-entry rules |
 | `internal/jschema` | JSON Schema 2020-12, with references limited to the registry |
@@ -99,8 +111,20 @@ S="go run ./cmd/istando-server -db istando.db -mac-key-file mac.key"
 $S init-admin alice                 # prints alice's token once
 $S bootstrap -as alice              # releases the built-in kinds and relations
 $S add-principal -as alice -name alices-agent -type agent -user alice
-$S issue-token -as alice alices-agent
+(umask 077; $S issue-token -as alice alices-agent > agent.token)
 ```
+
+To give an agent the tools, register `istando-mcp` as a stdio MCP server
+in its client, for example in Claude Code:
+
+```sh
+go build -o bin/ ./cmd/...
+claude mcp add istando -- "$PWD/bin/istando-mcp" -server http://127.0.0.1:8740 -token-file "$PWD/agent.token"
+```
+
+The tools are `search`, `get`, `resolve`, `list_kinds`, `create_snapshot`,
+`update_snapshot`, `delete_snapshot`, `promote`, `deprecate`, `yank`,
+`unyank`, `tag`, `untag`, `relate` and `unrelate`.
 
 When an agent asks for a promotion, it gets back the exact command to
 confirm it, for example
