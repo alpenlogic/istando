@@ -570,16 +570,29 @@ person ── istando CLI / UI ────────────────�
 sandbox runtime such as Discobox):
 - The sandbox's proxy routes by the `Host` header, and strict clients
   refuse plain HTTP to non-loopback addresses.
-- **Default:**
+- So:
   - istando-server serves **TLS** on the address the sandboxes use (for a
     VM runtime, the bridge address);
   - its certificate is **pinned in each sandbox** (Discobox:
     `discobox trust`);
   - the shim connects with that name, so the `Host` header matches.
-- **Fallback:** allow that bridge address as a plain-HTTP host in
-  deployment configuration.
-- istando-server listens only on loopback and that bridge address, never on
-  all interfaces.
+
+**Listeners.** istando-server serves on an explicit list of `IP:port`
+addresses, each named in its configuration (`-listen`, repeatable):
+- **loopback**, plain HTTP allowed;
+- optionally **the sandbox bridge address**, for agents in sandboxes;
+- optionally **a private overlay network address** (such as Tailscale or
+  WireGuard), so other machines of the same owner can use it.
+
+Every non-loopback listener is **TLS only**. There is no wildcard bind:
+`0.0.0.0`, `::`, a missing host and hostnames are refused. A LAN
+address is never configured: the server can't tell a LAN address from a
+bridge, so this is a deployment rule. Clients pin the
+server's certificate (`-ca-file`).
+
+Threat model for the overlay: the overlay network's own access rules
+limit which devices can reach the port, and Istando's bearer tokens
+still decide what each caller may do.
 
 **MCP tools** (the same operations over REST). Tool names carry no
 prefix: clients already namespace by server name (Claude Code shows

@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -48,15 +49,23 @@ func main() {
 func run() error {
 	dbPath := flag.String("db", "istando.db", "path to the registry database")
 	keyFile := flag.String("mac-key-file", "", `content-MAC key file, lines "current|verify <key-id> <hex key>" (mode 600)`)
-	listen := flag.String("listen", "127.0.0.1:8740", "address to listen on (loopback or a named bridge address; never all interfaces)")
+	var listen listenFlag
+	flag.Var(&listen, "listen", "IP:port to serve on; repeat for more (default 127.0.0.1:8740). Non-loopback addresses need TLS")
+	certFile := flag.String("tls-cert", "", "TLS certificate (PEM) for non-loopback listeners")
+	tlsKeyFile := flag.String("tls-key", "", "TLS private key (PEM) for non-loopback listeners")
 	flag.Parse()
 
 	if *keyFile == "" {
 		return errors.New("-mac-key-file is required")
 	}
 	serving := flag.NArg() == 0
+	var listeners []listener
 	if serving {
-		if err := checkListen(*listen); err != nil {
+		if (*certFile == "") != (*tlsKeyFile == "") {
+			return errors.New("-tls-cert and -tls-key go together")
+		}
+		var err error
+		if listeners, err = planListeners(listen, *certFile != ""); err != nil {
 			return err
 		}
 	}
@@ -92,35 +101,45 @@ func run() error {
 		return command(ctx, svc, flag.Args())
 	}
 
-	srv := &http.Server{Addr: *listen, Handler: server.New(svc, st.DB.PingContext, slog.Default()), ReadHeaderTimeout: 10 * time.Second,
+	srv := &http.Server{Handler: server.New(svc, st.DB.PingContext, slog.Default()), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute}
-	go func() {
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(shutdown)
-	}()
-	slog.Info("listening", "addr", *listen)
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if *certFile != "" {
+		if srv.TLSConfig, err = tlsConfig(*certFile, *tlsKeyFile); err != nil {
+			return err
+		}
 	}
-	return nil
-}
-
-// checkListen refuses wildcard addresses: istando-server listens only on
-// loopback and the addresses sandboxes use.
-func checkListen(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("-listen: %w", err)
+	// Bind every listener before serving any, so a bad address fails
+	// the start rather than leaving a partial server.
+	var lns []net.Listener
+	for _, l := range listeners {
+		ln, err := net.Listen("tcp", l.addr)
+		if err != nil {
+			for _, o := range lns {
+				o.Close()
+			}
+			return err
+		}
+		if l.tls {
+			ln = tls.NewListener(ln, srv.TLSConfig)
+		}
+		lns = append(lns, ln)
+		slog.Info("listening", "addr", l.addr, "tls", l.tls)
 	}
-	if host == "" {
-		return fmt.Errorf("-listen %q: name a host; all interfaces is not allowed", addr)
+	errs := make(chan error, len(lns))
+	for _, ln := range lns {
+		go func() { errs <- srv.Serve(ln) }()
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-		return fmt.Errorf("-listen %q: all interfaces is not allowed", addr)
+	select {
+	case <-ctx.Done():
+	case err := <-errs:
+		if !errors.Is(err, http.ErrServerClosed) {
+			srv.Close()
+			return err
+		}
 	}
-	return nil
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdown)
 }
 
 // command runs one offline command (see the package comment).

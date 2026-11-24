@@ -6,14 +6,14 @@
 //	istando-mcp -server http://127.0.0.1:8740 -token-file ~/.config/istando/agent-token
 //
 // The token file holds one token and must not be readable by group or
-// others. ISTANDO_SERVER and ISTANDO_TOKEN_FILE set the defaults.
+// others. ISTANDO_SERVER, ISTANDO_TOKEN_FILE and ISTANDO_CA_FILE (the
+// certificate to trust for an https server) set the defaults.
 package main
 
 import (
 	"context"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -36,6 +36,7 @@ func main() {
 func run() error {
 	server := flag.String("server", envOr("ISTANDO_SERVER", "http://127.0.0.1:8740"), "istando-server base URL")
 	tokenFile := flag.String("token-file", os.Getenv("ISTANDO_TOKEN_FILE"), "file holding the agent token (mode 600)")
+	caFile := flag.String("ca-file", os.Getenv("ISTANDO_CA_FILE"), "PEM certificate to trust for an https server")
 	flag.Parse()
 
 	token, err := api.ReadTokenFile(*tokenFile)
@@ -44,7 +45,11 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c := &api.Client{BaseURL: *server, Token: token, HTTP: &http.Client{Timeout: 60 * time.Second}}
+	hc, err := api.HTTPClient(*caFile, 60*time.Second)
+	if err != nil {
+		return err
+	}
+	c := &api.Client{BaseURL: *server, Token: token, HTTP: hc}
 	return mcp.Serve(ctx, os.Stdin, os.Stdout, c, version)
 }
 

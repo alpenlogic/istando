@@ -110,8 +110,11 @@ go run ./cmd/istando-server -db istando.db -mac-key-file mac.key
 curl http://127.0.0.1:8740/v1/health
 ```
 
-The server listens on loopback by default and refuses to listen on all
-interfaces.
+The server listens on loopback by default. To serve a sandbox bridge or a
+private overlay network (such as Tailscale) as well, repeat `-listen` with
+explicit `IP:port` addresses; every non-loopback listener is TLS only, so
+pass `-tls-cert` and `-tls-key`, and give clients the certificate with
+`-ca-file`. All-interfaces addresses and hostnames are refused.
 
 The first admin is created on the database file directly, since no token
 exists yet. Whoever can open the file is effectively an admin. Everything

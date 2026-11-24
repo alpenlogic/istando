@@ -5,7 +5,7 @@
 //
 //	istando [-server URL] [-token-file F] COMMAND [ARGS]
 //
-// ISTANDO_SERVER and ISTANDO_TOKEN_FILE set the defaults; the token file
+// ISTANDO_SERVER, ISTANDO_TOKEN_FILE and ISTANDO_CA_FILE set the defaults; the token file
 // defaults to ~/.config/istando/token and must be mode 600. Run istando
 // help for the commands.
 package main
@@ -18,7 +18,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -29,7 +28,7 @@ import (
 	"istando.dev/internal/api"
 )
 
-const usage = `usage: istando [-server URL] [-token-file F] COMMAND [ARGS]
+const usage = `usage: istando [-server URL] [-token-file F] [-ca-file PEM] COMMAND [ARGS]
 
 Reading
   get COORD [-depth N]                     an entry and its neighborhood, as JSON
@@ -74,6 +73,7 @@ func run(args []string) error {
 	global.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	server := global.String("server", envOr("ISTANDO_SERVER", "http://127.0.0.1:8740"), "istando-server base URL")
 	tokenFile := global.String("token-file", envOr("ISTANDO_TOKEN_FILE", defaultTokenFile()), "file holding your user token (mode 600)")
+	caFile := global.String("ca-file", os.Getenv("ISTANDO_CA_FILE"), "PEM certificate to trust for an https server")
 	if err := global.Parse(args); err != nil {
 		return err
 	}
@@ -87,7 +87,11 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c := &api.Client{BaseURL: *server, Token: token, HTTP: &http.Client{Timeout: 5 * time.Minute}}
+	hc, err := api.HTTPClient(*caFile, 5*time.Minute)
+	if err != nil {
+		return err
+	}
+	c := &api.Client{BaseURL: *server, Token: token, HTTP: hc}
 	cmd := &command{ctx: ctx, c: c, out: os.Stdout, confirm: ttyConfirm}
 	return cmd.dispatch(global.Args())
 }
