@@ -89,6 +89,21 @@ func splitCoord(coord string) (group, art, ver string, ok bool) {
 // exactRow loads the version at an exact coordinate, if p can see it.
 // Purged versions are tombstones: they are returned, and callers decide.
 func exactRow(ctx context.Context, q querier, p *Principal, coord string) (*row, error) {
+	r, err := anyRow(ctx, q, coord)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := canSee(ctx, q, p, r.group, r.shared); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, notFound(coord)
+	}
+	return r, nil
+}
+
+// anyRow loads the version at an exact coordinate whoever owns it, for
+// admin operations that act across groups (share, purge).
+func anyRow(ctx context.Context, q querier, coord string) (*row, error) {
 	g, a, vs, ok := splitCoord(coord)
 	if !ok || vs == "" {
 		return nil, &Error{Code: CodeInvalid, Msg: fmt.Sprintf("%q is not a version coordinate (groupId:artifactId:version)", coord)}
@@ -103,15 +118,7 @@ func exactRow(ctx context.Context, q querier, p *Principal, coord string) (*row,
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, notFound(coord)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if ok, err := canSee(ctx, q, p, r.group, r.shared); err != nil {
-		return nil, err
-	} else if !ok {
-		return nil, notFound(coord)
-	}
-	return r, nil
+	return r, err
 }
 
 // reg is the store-backed validate.Registry for one write, seen as the
