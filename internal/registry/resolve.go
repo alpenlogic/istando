@@ -66,16 +66,17 @@ func (s *Service) Resolve(ctx context.Context, p *Principal, coord string, opt R
 	if root.status == "purged" || (root.state == "release" && !root.releasedAt.Valid) {
 		return nil, notFound(coord)
 	}
-	prefer := map[int64]*row{}
+	prefer := map[int64]choice{}
 	for {
 		res, repick, err := resolveOnce(ctx, v, root, opt, prefer)
 		if repick == nil || err != nil {
 			return res, err
 		}
-		if prefer[repick.artifactPK] != nil {
-			return nil, &Error{Code: CodeConflict, Msg: "resolution does not settle on " + repick.group + ":" + repick.art}
+		if have, ok := prefer[repick.r.artifactPK]; ok {
+			// Two pins inside one floating major: a pin-vs-pin conflict.
+			return nil, conflict(have, repick.via, repick.r.coord())
 		}
-		prefer[repick.artifactPK] = repick // start again, preferring the pinned version
+		prefer[repick.r.artifactPK] = *repick // start again, preferring the pinned version
 	}
 }
 
@@ -104,7 +105,7 @@ func satisfies(coord string, r *row) bool {
 // resolveOnce walks the closure once. It returns a row to prefer and
 // start again when a pinned reference meets a floating choice it could
 // have satisfied.
-func resolveOnce(ctx context.Context, v *viewer, root *row, opt ResolveOptions, prefer map[int64]*row) (*Resolution, *row, error) {
+func resolveOnce(ctx context.Context, v *viewer, root *row, opt ResolveOptions, prefer map[int64]choice) (*Resolution, *choice, error) {
 	res := &Resolution{Root: root.coord()}
 	chosen := map[int64]choice{root.artifactPK: {r: root}}
 	res.Entries = append(res.Entries, Resolved{Coord: root.coord(), Kind: root.kind, Status: root.status})
@@ -136,8 +137,8 @@ func resolveOnce(ctx context.Context, v *viewer, root *row, opt ResolveOptions, 
 						}
 						return nil, nil, conflict(have, via, e.objectCoord)
 					}
-					if pr := prefer[e.other.Int64]; pr != nil && satisfies(e.objectCoord, pr) {
-						t = pr
+					if pr, ok := prefer[e.other.Int64]; ok && satisfies(e.objectCoord, pr.r) {
+						t = pr.r
 					}
 				}
 				if t == nil {
@@ -166,7 +167,7 @@ func resolveOnce(ctx context.Context, v *viewer, root *row, opt ResolveOptions, 
 				case have.r.pk == t.pk:
 					continue
 				case have.float != "" && satisfies(have.float, t):
-					return nil, t, nil // a pin the floating choice could have used
+					return nil, &choice{r: t, via: via}, nil // a pin the floating choice could have used
 				}
 				return nil, nil, conflict(have, via, t.coord())
 			}
