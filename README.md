@@ -25,8 +25,8 @@ Beta 1 is under construction, built in six milestones:
 | 1 | SQLite schema and seed loader | Done |
 | 2 | Validation | Done |
 | 3 | Snapshot and promotion lifecycle, permissions | Done |
-| 4 | Search | Next |
-| 5 | `get` and `resolve` | |
+| 4 | Search | Done |
+| 5 | `get` and `resolve` | Next |
 | 6 | MCP server | |
 
 Working today:
@@ -46,6 +46,9 @@ Working today:
   promote to an immutable release, deprecate, yank and un-yank;
 - an agent never promotes on its own: it gets back who can confirm and
   the exact command, bound to the revision it saw.
+- search by coordinates, kind, version pattern (`1.2.x` never matches
+  `1.20.0`), status, audience, tags and full text, limited to what the
+  caller can see.
 
 ## Layout
 
