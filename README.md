@@ -18,15 +18,28 @@ registry of tasks, tools and models.
 
 ## Status
 
-Beta 1 is under construction. Working today:
+Beta 1 is under construction, built in six milestones:
+
+| # | Milestone | Status |
+|---|-----------|--------|
+| 1 | SQLite schema and seed loader | Done |
+| 2 | Validation | Done |
+| 3 | Snapshot and promotion lifecycle, permissions | Next |
+| 4 | Search | |
+| 5 | `get` and `resolve` | |
+| 6 | MCP server | |
+
+Working today:
 
 - the SQLite schema, with triggers that keep released content and its
   relationships immutable;
 - the seed loader for the reserved kinds and relations (`seed/`);
-- strict YAML parsing: no anchors, aliases, custom tags or duplicate keys.
-
-Still to come in beta 1: validation, the snapshot and promotion lifecycle,
-search, `get` and `resolve`, and the MCP server.
+- strict parsers for YAML, JSON, TOML, CSV and markdown frontmatter (for
+  YAML: no anchors, aliases, custom tags or duplicate keys);
+- scanners that reject secrets and card numbers without echoing them;
+- JSON Schema 2020-12 validation, with references limited to the registry;
+- entry validation: the envelope, content syntax, each kind's schemas, and
+  the rules that check references and relations between entries.
 
 ## Layout
 

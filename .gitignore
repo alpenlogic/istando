@@ -5,6 +5,7 @@ docs/reviews/
 # Private spec drafts: kept local, never in the public repo
 docs/SPEC.md
 docs/DESIGN.md
+docs/PLAN.md
 docs/proposals/
 
 # Local databases and key material
@@ -12,3 +13,6 @@ docs/proposals/
 *.db-wal
 *.db-shm
 *.key
+
+# Editor and IDE state
+.idea/
