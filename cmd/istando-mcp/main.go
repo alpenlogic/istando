@@ -11,13 +11,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -40,7 +38,7 @@ func run() error {
 	tokenFile := flag.String("token-file", os.Getenv("ISTANDO_TOKEN_FILE"), "file holding the agent token (mode 600)")
 	flag.Parse()
 
-	token, err := readToken(*tokenFile)
+	token, err := api.ReadTokenFile(*tokenFile)
 	if err != nil {
 		return err
 	}
@@ -55,27 +53,4 @@ func envOr(name, def string) string {
 		return v
 	}
 	return def
-}
-
-// readToken reads the token file, refusing one others can read.
-func readToken(path string) (string, error) {
-	if path == "" {
-		return "", errors.New("-token-file is required")
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		return "", err
-	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%s is readable by group or others; chmod 600 it", path)
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	token := strings.TrimSpace(string(b))
-	if token == "" {
-		return "", fmt.Errorf("%s is empty", path)
-	}
-	return token, nil
 }

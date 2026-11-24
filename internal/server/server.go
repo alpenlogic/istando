@@ -50,6 +50,7 @@ func New(svc *registry.Service, ping func(context.Context) error, log *slog.Logg
 	s.route("POST /v1/entries/{coord}/untag", s.tag(false))
 	s.route("POST /v1/entries/{coord}/relate", s.relate(true))
 	s.route("POST /v1/entries/{coord}/unrelate", s.relate(false))
+	s.adminRoutes()
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &api.Error{Code: api.CodeNotFound, Message: "no such route"})
 	})

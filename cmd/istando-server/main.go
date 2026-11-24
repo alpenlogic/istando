@@ -1,10 +1,12 @@
 // Command istando-server is the Istando registry service. It is the only process
 // that opens the registry's SQLite file.
 //
-// With no command it serves the REST API (package api lists the routes). The commands below work on the file directly,
-// for setup and for confirming what agents ask for until the istando CLI
-// talks to the server. Whoever can open the file is effectively an admin
-// (SPEC section 6), so -as records who acted; it is not a credential.
+// With no command it serves the REST API (package api lists the routes);
+// people use the istando CLI against it. The commands below work on the
+// file directly: init-admin creates the first admin before any token
+// exists, and the rest are for recovery when the server can't run.
+// Whoever can open the file is effectively an admin (SPEC section 6), so
+// -as records who acted; it is not a credential.
 //
 //	init-admin NAME                         create the first admin, print its token
 //	add-principal -as ADMIN -name N -type user|agent|system [-admin] [-user U] [-grants g1,g2]

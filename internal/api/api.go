@@ -290,3 +290,121 @@ type Resolution struct {
 	Entries  []Resolved `json:"entries"`
 	Warnings []string   `json:"warnings,omitempty"`
 }
+
+// People-only routes (milestone 7). An agent's token gets needs-user or
+// forbidden on every one of them.
+//
+//	POST   /v1/bootstrap                                       Bootstrapped
+//	POST   /v1/principals                  NewPrincipal
+//	POST   /v1/principals/{name}/tokens    TokenRequest        Token
+//	DELETE /v1/principals/{name}/tokens                        Revoked
+//	POST   /v1/principals/{name}/disable
+//	POST   /v1/teams                       Team
+//	PUT    /v1/teams/{team}/members/{user} Member
+//	DELETE /v1/teams/{team}/members/{user}
+//	POST   /v1/groups                      GroupAssign
+//	POST   /v1/groups/{group}/reassign     Reassign            Reassignment
+//	POST   /v1/entries/{coord}/share       Share               Shared
+//	POST   /v1/entries/{coord}/purge       Purge               PurgePlan
+//	POST   /v1/entries/{coord}/allow-scan  AllowScan
+
+// Bootstrapped lists what bootstrap released.
+type Bootstrapped struct {
+	Released []string `json:"released"`
+}
+
+// NewPrincipal creates a user, an agent (of a user) or a system account.
+type NewPrincipal struct {
+	Name   string   `json:"name"`
+	Type   string   `json:"type"`
+	Admin  bool     `json:"admin,omitempty"`
+	User   string   `json:"user,omitempty"`
+	Grants []string `json:"grants,omitempty"`
+}
+
+// TokenRequest issues a token; ExpiresAt (RFC 3339) is optional.
+type TokenRequest struct {
+	ExpiresAt string `json:"expiresAt,omitempty"`
+}
+
+// Token is a new token, shown once.
+type Token struct {
+	Token string `json:"token"`
+}
+
+// Revoked counts revoked tokens.
+type Revoked struct {
+	Revoked int64 `json:"revoked"`
+}
+
+// Team names a new team.
+type Team struct {
+	Name string `json:"name"`
+}
+
+// Member sets a team member's role: member or maintainer.
+type Member struct {
+	Role string `json:"role"`
+}
+
+// GroupAssign gives a new group an owner: a user or a team.
+type GroupAssign struct {
+	Group string `json:"group"`
+	User  string `json:"user,omitempty"`
+	Team  string `json:"team,omitempty"`
+}
+
+// Reassign moves a group to a new owner. Without Confirm nothing changes
+// and the response says what would.
+type Reassign struct {
+	User    string `json:"user,omitempty"`
+	Team    string `json:"team,omitempty"`
+	Confirm bool   `json:"confirm,omitempty"`
+}
+
+// Reassignment is what a group reassignment changes or breaks.
+type Reassignment struct {
+	Group    string   `json:"group"`
+	From     string   `json:"from"`
+	To       string   `json:"to"`
+	Affected []string `json:"affected,omitempty"`
+	Breaks   []Issue  `json:"breaks,omitempty"`
+	Applied  bool     `json:"applied"`
+}
+
+// Share shares a release with every user; Closure shares what it
+// references too.
+type Share struct {
+	Closure bool `json:"closure,omitempty"`
+}
+
+// Shared lists what was shared.
+type Shared struct {
+	Shared []string `json:"shared"`
+}
+
+// Purge removes released content for good. Leaked is matched in memory
+// and never stored, logged or echoed. Without Confirm nothing changes and
+// the response is the plan.
+type Purge struct {
+	Reason  string `json:"reason"`
+	Scope   string `json:"scope,omitempty"` // version, later, artifact or all
+	Leaked  string `json:"leaked,omitempty"`
+	Confirm bool   `json:"confirm,omitempty"`
+}
+
+// PurgePlan is what a purge removes.
+type PurgePlan struct {
+	Purged     []string `json:"purged,omitempty"`
+	Deleted    []string `json:"deleted,omitempty"`
+	Dependents []string `json:"dependents,omitempty"`
+	Applied    bool     `json:"applied"`
+}
+
+// AllowScan approves a scanner false positive: the span that triggered
+// rule at path. The span is held in memory only.
+type AllowScan struct {
+	Path string `json:"path"`
+	Rule string `json:"rule"`
+	Span string `json:"span"`
+}

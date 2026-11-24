@@ -28,7 +28,7 @@ Beta 1 is under construction, built in seven milestones:
 | 4 | Search | Done |
 | 5 | `get` and `resolve` | Done |
 | 6 | REST API and MCP server | Done |
-| 7 | `istando` CLI | Next |
+| 7 | `istando` CLI | Done |
 
 Working today:
 
@@ -61,6 +61,9 @@ Working today:
   `internal/api`);
 - `istando-mcp`, the MCP server an agent runs over stdio: it holds the
   agent's token, calls the REST API, and never touches the database.
+- the `istando` CLI for people: confirming what agents ask for, sharing,
+  purging leaked content, and administering users, agents, tokens,
+  teams and groups.
 
 ## Layout
 
@@ -68,6 +71,7 @@ Working today:
 |---|---|
 | `cmd/istando-server` | The registry service, the only process that opens the database |
 | `cmd/istando-mcp` | The MCP server for agents, a thin shim over the REST API |
+| `cmd/istando` | The CLI for people |
 | `internal/api` | REST wire types and client |
 | `internal/server` | REST handlers |
 | `internal/mcp` | MCP protocol and tools |
@@ -102,23 +106,25 @@ curl http://127.0.0.1:8740/v1/health
 The server listens on loopback by default and refuses to listen on all
 interfaces.
 
-First-time setup works on the database file directly. Whoever can open the
-file is effectively an admin, so `-as` records who acted rather than
-proving it:
+The first admin is created on the database file directly, since no token
+exists yet. Whoever can open the file is effectively an admin. Everything
+after that goes through the `istando` CLI with your own token:
 
 ```sh
-S="go run ./cmd/istando-server -db istando.db -mac-key-file mac.key"
-$S init-admin alice                 # prints alice's token once
-$S bootstrap -as alice              # releases the built-in kinds and relations
-$S add-principal -as alice -name alices-agent -type agent -user alice
-(umask 077; $S issue-token -as alice alices-agent > agent.token)
+go build -o bin/ ./cmd/...
+mkdir -p ~/.config/istando
+(umask 077; bin/istando-server -db istando.db -mac-key-file mac.key init-admin alice > ~/.config/istando/token)
+bin/istando-server -db istando.db -mac-key-file mac.key &
+
+bin/istando bootstrap                         # release the built-in kinds and relations
+bin/istando principal add -name alices-agent -type agent -user alice
+(umask 077; bin/istando token issue alices-agent > agent.token)
 ```
 
 To give an agent the tools, register `istando-mcp` as a stdio MCP server
 in its client, for example in Claude Code:
 
 ```sh
-go build -o bin/ ./cmd/...
 claude mcp add istando -- "$PWD/bin/istando-mcp" -server http://127.0.0.1:8740 -token-file "$PWD/agent.token"
 ```
 
@@ -126,11 +132,10 @@ The tools are `search`, `get`, `resolve`, `list_kinds`, `create_snapshot`,
 `update_snapshot`, `delete_snapshot`, `promote`, `deprecate`, `yank`,
 `unyank`, `tag`, `untag`, `relate` and `unrelate`.
 
-When an agent asks for a promotion, it gets back the exact command to
-confirm it, for example
-`istando promote user.alice:notes:1.0.0-SNAPSHOT --rev 3 --mac …`. Until
-the `istando` CLI talks to the server, run it as
-`$S promote -as alice -rev 3 -mac … user.alice:notes:1.0.0-SNAPSHOT`.
+An agent never releases anything on its own. When it asks, it gets back
+the exact command for you to run after reviewing the entry, for example
+`istando promote user.alice:notes:1.0.0-SNAPSHOT --rev 3 --mac …`.
+`istando help` lists the other commands.
 
 ## License
 
