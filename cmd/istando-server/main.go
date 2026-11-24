@@ -1,7 +1,7 @@
 // Command istando-server is the Istando registry service. It is the only process
 // that opens the registry's SQLite file.
 //
-// With no command it serves. The commands below work on the file directly,
+// With no command it serves the REST API (package api lists the routes). The commands below work on the file directly,
 // for setup and for confirming what agents ask for until the istando CLI
 // talks to the server. Whoever can open the file is effectively an admin
 // (SPEC section 6), so -as records who acted; it is not a credential.
@@ -32,6 +32,7 @@ import (
 	"istando.dev/internal/mac"
 	"istando.dev/internal/registry"
 	"istando.dev/internal/seed"
+	"istando.dev/internal/server"
 	"istando.dev/internal/store"
 )
 
@@ -89,16 +90,7 @@ func run() error {
 		return command(ctx, svc, flag.Args())
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, r *http.Request) {
-		if err := st.DB.PingContext(r.Context()); err != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintln(w, `{"status":"ok"}`)
-	})
-	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *listen, Handler: server.New(svc, st.DB.PingContext, slog.Default()), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
