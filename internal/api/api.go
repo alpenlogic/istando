@@ -96,6 +96,7 @@ type NeedsUser struct {
 	Coord      string   `json:"coord,omitempty"`
 	Rev        int64    `json:"rev,omitempty"`
 	MAC        string   `json:"mac,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
 	Confirmers []string `json:"confirmers,omitempty"`
 	Command    string   `json:"command,omitempty"`
 }

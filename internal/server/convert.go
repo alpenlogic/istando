@@ -34,7 +34,7 @@ func fromIssues(is []validate.Issue) []api.Issue {
 func fromError(e *registry.Error) *api.Error {
 	out := &api.Error{Code: string(e.Code), Message: e.Msg, Issues: fromIssues(e.Issues)}
 	if n := e.NeedsUser; n != nil {
-		out.NeedsUser = &api.NeedsUser{Action: n.Action, Coord: n.Coord, Rev: n.Rev, MAC: n.MAC,
+		out.NeedsUser = &api.NeedsUser{Action: n.Action, Coord: n.Coord, Rev: n.Rev, MAC: n.MAC, Tags: n.Tags,
 			Confirmers: n.Confirmers, Command: n.Command}
 	}
 	return out

@@ -501,8 +501,7 @@ func (s *Service) writeSnapshot(ctx context.Context, tx *sql.Tx, p *Principal, a
 
 // manualEdges adds the envelope's related items as manual, artifact-scoped
 // edges. Existing ones are kept; removing one is unrelate's job. A
-// supersedes edge onto an executable kind steers agents, so it follows
-// that kind's promotion rule: an agent can't add one (SPEC section 5).
+// supersedes edge needs what deprecating its object needs (maySupersede).
 func (s *Service) manualEdges(ctx context.Context, tx *sql.Tx, p *Principal, artPK int64, e *validate.Entry) error {
 	for _, rel := range e.Related {
 		t, ok, err := (&reg{q: tx, p: p}).Resolve(ctx, rel.Ref)
@@ -512,8 +511,8 @@ func (s *Service) manualEdges(ctx context.Context, tx *sql.Tx, p *Principal, art
 		if !ok {
 			t = nil
 		}
-		if rel.Relation == "supersedes" && p.Type == Agent {
-			if err := s.agentSupersedes(ctx, tx, p, rel.Ref); err != nil {
+		if rel.Relation == "supersedes" {
+			if err := s.maySupersede(ctx, tx, p, rel.Ref, false); err != nil {
 				return err
 			}
 		}
@@ -530,39 +529,6 @@ func (s *Service) manualEdges(ctx context.Context, tx *sql.Tx, p *Principal, art
 		if err := insertEdge(ctx, tx, rel.Relation, "", artPK, 0, rel.Ref, t, p.PK); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// agentSupersedes refuses an agent's supersedes edge onto an executable
-// kind. The edge is artifact-scoped, so the target's kind is read from the
-// artifact (fixed for life), whatever state its versions are in; a target
-// the agent can't see or that doesn't exist yet is refused too, since its
-// kind can't be checked.
-func (s *Service) agentSupersedes(ctx context.Context, tx *sql.Tx, p *Principal, coord string) error {
-	g, a, _, ok := splitCoord(coord)
-	var kind string
-	if ok {
-		if visible, err := canSee(ctx, tx, p, g, false); err != nil {
-			return err
-		} else if visible {
-			err := tx.QueryRowContext(ctx, `
-				SELECT CASE WHEN a.kind_pk IS NULL THEN 'registry.kind:kind' ELSE ka.group_id || ':' || ka.artifact_id END
-				FROM artifact a LEFT JOIN artifact ka ON ka.pk = a.kind_pk WHERE a.group_id = ? AND a.artifact_id = ?`, g, a).Scan(&kind)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-		}
-	}
-	if kind == "" {
-		return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("an agent can add a supersedes edge only onto an existing entry it can see; %s isn't one", coord)}
-	}
-	exec, err := s.executable(ctx, tx, kind)
-	if err != nil {
-		return err
-	}
-	if exec {
-		return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("an agent can't add or remove a supersedes edge onto %s (a %s): it steers agents, so it follows that kind's promotion rule", coord, kind)}
 	}
 	return nil
 }

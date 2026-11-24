@@ -218,3 +218,34 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("bad depth: %d", status)
 	}
 }
+
+// Review follow-ups (milestone 6): REST callers other than the Go client.
+func TestRawCallers(t *testing.T) {
+	e := newEnv(t)
+	if status, body := e.raw("GET", "/v1/kinds", "", ""); status != http.StatusUnauthorized || body.Code != api.CodeUnauthenticated {
+		t.Fatalf("no token: %d %+v", status, body)
+	}
+	req, _ := http.NewRequest("GET", e.url+"/v1/kinds", nil)
+	req.Header.Set("Authorization", "bearer "+e.helper.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("lowercase scheme: %v %v", err, resp.Status)
+	}
+	resp.Body.Close()
+
+	w := api.Write{GroupID: "user.heather", ArtifactID: "notes", Version: "1.0.0-SNAPSHOT", Kind: "text", Summary: "Notes.", Body: "x"}
+	snap, err := e.heather.Create(e.ctx, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := e.heather.Promote(e.ctx, snap.Coord, api.Bound{Rev: snap.Rev, MAC: snap.MAC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.heather.Yank(e.ctx, rel.Coord, "oops"); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := e.raw("POST", "/v1/entries/"+rel.Coord+"/unyank", e.heather.Token, ""); status != http.StatusOK {
+		t.Fatalf("unyank with no body: %d %+v", status, body)
+	}
+}

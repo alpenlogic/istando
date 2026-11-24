@@ -12,6 +12,7 @@ type tool struct {
 	name   string
 	desc   string
 	schema map[string]any
+	hints  map[string]any // MCP tool annotations
 	run    func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error)
 }
 
@@ -31,6 +32,15 @@ func boolean(desc string) map[string]any {
 func integer(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
+func enum(desc string, vals ...string) map[string]any {
+	return map[string]any{"type": "string", "description": desc, "enum": vals}
+}
+
+var (
+	readOnly    = map[string]any{"readOnlyHint": true}
+	destructive = map[string]any{"readOnlyHint": false, "destructiveHint": true}
+)
+
 func strs(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
 }
@@ -46,7 +56,7 @@ func writeProps() map[string]any {
 		"kind":        str("Kind short name from list_kinds, e.g. task, prompt, schema."),
 		"summary":     str("One or two sentences; required before promotion. At most 500 characters."),
 		"tags":        strs("Lowercase tags, optional namespace: source:yahoo."),
-		"related":     map[string]any{"type": "array", "description": "Manual edges: related-to, supersedes or governed-by.", "items": obj([]string{"ref", "relation"}, map[string]any{"ref": str("Coordinate."), "relation": str("Relation name.")})},
+		"related":     map[string]any{"type": "array", "description": "Manual edges.", "items": obj([]string{"ref", "relation"}, map[string]any{"ref": str("Coordinate."), "relation": enum("", "related-to", "supersedes", "governed-by")})},
 		"metadata":    map[string]any{"type": "object", "description": "Kind-specific fields; the kind's schema says which."},
 		"contentType": str("Only when the kind allows more than one."),
 		"body":        str("The content, as text."),
@@ -55,20 +65,21 @@ func writeProps() map[string]any {
 
 var tools = []*tool{
 	{
-		name: "search",
-		desc: "Search entries you can see. Every filter is optional; they combine with AND. Returns the newest active release per artifact unless you widen it.",
+		name:  "search",
+		hints: readOnly,
+		desc:  "Search entries you can see. Every filter is optional; they combine with AND. Returns the newest active release per artifact unless you widen it.",
 		schema: obj(nil, map[string]any{
 			"groupId":          str("Exact group, or a subtree: finance.*"),
 			"artifactId":       str("Exact, or a glob with *."),
 			"kind":             strs("Kind names, any of."),
 			"version":          str("Exact version, or leading parts then wildcards: 1.x, 1.2.x."),
 			"includeSnapshots": boolean("Include SNAPSHOTs."),
-			"status":           str("active (default), deprecated, yanked or any."),
+			"status":           enum("Default active.", "active", "deprecated", "yanked", "any"),
 			"tagsAll":          strs("Has every tag (exact, or namespace:*)."),
 			"tagsAny":          strs("Has at least one."),
 			"tagsNone":         strs("Has none."),
 			"text":             str("Full-text words over coordinates, summaries and searchable fields."),
-			"audience":         strs("personal, team, shared, system."),
+			"audience":         map[string]any{"type": "array", "items": enum("", "personal", "team", "shared", "system"), "description": "Any of."},
 			"latest":           boolean("Only the highest matching version per artifact."),
 			"latestMatching":   boolean("Tag filters pick the newest version that has the tags, not just the newest release."),
 			"limit":            integer("Default 50, at most 500."),
@@ -83,8 +94,9 @@ var tools = []*tool{
 		},
 	},
 	{
-		name: "get",
-		desc: "Read one entry with its neighborhood. coord may be exact, floating (g:a:1.x, the newest usable release in major 1) or an artifact (g:a).",
+		name:  "get",
+		hints: readOnly,
+		desc:  "Read one entry with its neighborhood. coord may be exact, floating (g:a:1.x, the newest usable release in major 1) or an artifact (g:a).",
 		schema: obj([]string{"coord"}, map[string]any{
 			"coord": str("g:a:1.2.3, g:a:1.2.3-SNAPSHOT, g:a:1.x or g:a."),
 			"depth": integer("Neighborhood depth, 1 (default) to 3."),
@@ -101,8 +113,9 @@ var tools = []*tool{
 		},
 	},
 	{
-		name: "resolve",
-		desc: "Resolve an entry's dependencies to exact versions (derived edges only). Fails on conflicts, missing or yanked dependencies.",
+		name:  "resolve",
+		hints: readOnly,
+		desc:  "Resolve an entry's dependencies to exact versions (derived edges only). Fails on conflicts, missing or yanked dependencies.",
 		schema: obj([]string{"coord"}, map[string]any{
 			"coord":       str("The root: exact, floating or artifact coordinate."),
 			"allowYanked": boolean("Let pinned yanked dependencies resolve, with a warning."),
@@ -120,7 +133,8 @@ var tools = []*tool{
 	},
 	{
 		name:   "list_kinds",
-		desc:   "List the kinds you can write, with their content types and promotion rules.",
+		hints:  readOnly,
+		desc:   "List every released kind with its content types and promotion rule; minRole says who may promote it.",
 		schema: obj(nil, map[string]any{}),
 		run: func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error) {
 			if err := decode(args, &struct{}{}); err != nil {
@@ -163,6 +177,7 @@ var tools = []*tool{
 	},
 	{
 		name:   "delete_snapshot",
+		hints:  destructive,
 		desc:   "Ask to delete a SNAPSHOT. Deletion is a person's call: you get needs-user with the command your user runs.",
 		schema: obj([]string{"coord"}, map[string]any{"coord": coordProp}),
 		run: func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error) {
@@ -210,8 +225,9 @@ var tools = []*tool{
 		},
 	},
 	{
-		name: "yank",
-		desc: "Yank a release: floating references skip it and pinned ones fail. Same rule as deprecate.",
+		name:  "yank",
+		hints: destructive,
+		desc:  "Yank a release: floating references skip it and pinned ones fail. Same rule as deprecate.",
 		schema: obj([]string{"coord", "reason"}, map[string]any{
 			"coord":  coordProp,
 			"reason": str("Why; shown to everyone who uses it."),
@@ -271,8 +287,8 @@ func relateTool(name, desc string) *tool {
 	return &tool{
 		name: name, desc: desc,
 		schema: obj([]string{"subject", "relation", "ref"}, map[string]any{
-			"subject":  str("The artifact the edge starts at: g:a, or any of its version coordinates."),
-			"relation": str("related-to, supersedes or governed-by."),
+			"subject":  str("The artifact the edge starts at, as groupId:artifactId."),
+			"relation": enum("supersedes tells agents to prefer the subject, so it needs what deprecating the object needs.", "related-to", "supersedes", "governed-by"),
 			"ref":      str("The coordinate the edge points at."),
 		}),
 		run: func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error) {

@@ -33,9 +33,30 @@ func needsUser(ctx context.Context, q querier, r *row, action string, minRole in
 	if err != nil {
 		return err
 	}
+	tags, err := versionTags(ctx, q, r.pk)
+	if err != nil {
+		return err
+	}
 	return &Error{Code: CodeNeedsUser, Msg: fmt.Sprintf("an agent can't %s on its own; a person confirms it", action),
-		NeedsUser: &NeedsUser{Action: action, Coord: r.coord(), Rev: r.rev, MAC: r.mac, Confirmers: who,
+		NeedsUser: &NeedsUser{Action: action, Coord: r.coord(), Rev: r.rev, MAC: r.mac, Tags: tags, Confirmers: who,
 			Command: fmt.Sprintf("istando %s %s --rev %d --mac %s", cmd, r.coord(), r.rev, r.mac)}}
+}
+
+func versionTags(ctx context.Context, q querier, vpk int64) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT tag FROM tag WHERE version_pk = ? ORDER BY tag`, vpk)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // mayPromote is the promotion half of rule R6 (SPEC section 7), also used

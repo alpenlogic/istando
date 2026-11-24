@@ -42,8 +42,8 @@ func normTags(tags []string) ([]string, error) {
 // doesn't cover them), so a release can be tagged after the fact, e.g.
 // stable. But the default tag rule picks the newest release carrying the
 // tags, so moving a tag on a release steers consumers like a status
-// change does: an agent is held to the same gate (DESIGN rule R6). A
-// promoted SNAPSHOT is frozen.
+// change does: an agent is held to the same gate (DESIGN rule R6). On a
+// SNAPSHOT a tag change is a new revision. A promoted SNAPSHOT is frozen.
 func (s *Service) Tag(ctx context.Context, p *Principal, coord string, tags []string) error {
 	return s.retag(ctx, p, coord, tags, true)
 }
@@ -88,6 +88,20 @@ func (s *Service) retag(ctx context.Context, p *Principal, coord string, tags []
 				return err
 			}
 		}
+		// A SNAPSHOT's tags become the release's at promotion, so a tag
+		// change is a new revision: a person's bound promote then covers
+		// the tags they saw.
+		if r.state == "snapshot" {
+			if _, err := tx.ExecContext(ctx, `UPDATE version SET rev = rev + 1 WHERE pk = ?`, r.pk); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO revision (version_pk, rev, metadata, content, content_mac, mac_key_id, actor_pk, on_behalf_of_pk)
+				SELECT version_pk, rev + 1, metadata, content, content_mac, mac_key_id, ?, ? FROM revision WHERE version_pk = ? AND rev = ?`,
+				p.PK, p.actingFor(), r.pk, r.rev); err != nil {
+				return err
+			}
+		}
 		if add {
 			var n int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM tag WHERE version_pk = ?`, r.pk).Scan(&n); err != nil {
@@ -108,17 +122,19 @@ func (s *Service) retag(ctx context.Context, p *Principal, coord string, tags []
 // manualRelations are the relations a manual edge may use (SPEC section 5).
 var manualRelations = []string{"related-to", "supersedes", "governed-by"}
 
-// Relate adds a manual edge from an artifact (named by any of its
-// coordinates) to object. Manual edges are artifact-scoped and never affect
+// Relate adds a manual edge from an artifact (g:a) to object. Manual edges are artifact-scoped and never affect
 // resolve or promotion. The writer needs the write role on the subject's
-// group; the edge must obey its relation (R4) and the subject's audience
-// must be able to see the target (R5). An agent's supersedes edge onto an
-// executable kind is refused, as on write.
+// group; the edge must obey its relation (R4), the subject's audience
+// must be able to see the target (R5), and a supersedes edge needs what
+// deprecating its object needs (maySupersede).
 func (s *Service) Relate(ctx context.Context, p *Principal, subject, relation, object string) error {
 	return s.st.Tx(ctx, func(tx *sql.Tx) error {
 		sub, err := s.subjectArtifact(ctx, tx, p, subject, relation)
 		if err != nil {
 			return err
+		}
+		if g, a, _, _ := splitCoord(object); g == sub.group && a == sub.art {
+			return invalid(fmt.Sprintf("%s can't be related to itself", g+":"+a), nil)
 		}
 		e := &validate.Entry{GroupID: sub.group, ArtifactID: sub.art, Kind: sub.kind}
 		res, err := s.v.With(&reg{q: tx, p: p, self: sub.group + ":" + sub.art}).Relate(ctx, e, validate.Related{Ref: object, Relation: relation})
@@ -135,8 +151,8 @@ func (s *Service) Relate(ctx context.Context, p *Principal, subject, relation, o
 		if len(res.Issues) > 0 {
 			return invalid(fmt.Sprintf("%s %s %s is rejected", sub.group+":"+sub.art, relation, object), res.Issues)
 		}
-		if relation == "supersedes" && p.Type == Agent {
-			if err := s.agentSupersedes(ctx, tx, p, object); err != nil {
+		if relation == "supersedes" {
+			if err := s.maySupersede(ctx, tx, p, object, false); err != nil {
 				return err
 			}
 		}
@@ -167,8 +183,8 @@ func (s *Service) Unrelate(ctx context.Context, p *Principal, subject, relation,
 		if pk == 0 {
 			return &Error{Code: CodeNotFound, Msg: fmt.Sprintf("%s has no %s edge to %s", sub.group+":"+sub.art, relation, object)}
 		}
-		if relation == "supersedes" && p.Type == Agent {
-			if err := s.agentSupersedes(ctx, tx, p, object); err != nil {
+		if relation == "supersedes" {
+			if err := s.maySupersede(ctx, tx, p, object, true); err != nil {
 				return err
 			}
 		}
@@ -186,15 +202,15 @@ type subject struct {
 	kind       string // full kind coordinate
 }
 
-// subjectArtifact finds the artifact named by coord (g:a or any of its
-// version coordinates) and checks that p may edit its manual edges.
+// subjectArtifact finds the artifact named by coord (g:a: manual edges
+// are artifact-scoped) and checks that p may edit its manual edges.
 func (s *Service) subjectArtifact(ctx context.Context, tx *sql.Tx, p *Principal, coord, relation string) (*subject, error) {
 	if !slices.Contains(manualRelations, relation) {
 		return nil, invalid(fmt.Sprintf("manual edges use %s; %q is not one", strings.Join(manualRelations, ", "), relation), nil)
 	}
-	g, a, _, ok := splitCoord(coord)
-	if !ok {
-		return nil, invalid(fmt.Sprintf("%q is not a coordinate (groupId:artifactId[:version])", coord), nil)
+	g, a, v, ok := splitCoord(coord)
+	if !ok || v != "" {
+		return nil, invalid(fmt.Sprintf("subject %q: name the artifact (groupId:artifactId); manual edges hang off the artifact, not a version", coord), nil)
 	}
 	sub := &subject{group: g, art: a}
 	err := tx.QueryRowContext(ctx, `
@@ -232,6 +248,62 @@ func (s *Service) subjectArtifact(ctx context.Context, tx *sql.Tx, p *Principal,
 		return nil, err
 	}
 	return sub, nil
+}
+
+// maySupersede is the supersedes rule (DESIGN R6): "X supersedes Y" tells
+// agents to prefer X over Y, a deprecation of Y in all but name, so it
+// needs what deprecating Y needs: the promotion role for Y's kind in Y's
+// group, and for an agent a kind it may request promotion of. The edge is
+// artifact-scoped, so Y's group and kind come from its artifact, whatever
+// state its versions are in. An object that doesn't exist or that p can't
+// see is refused, since its rule can't be checked; with gone set (removing
+// an edge), a missing object needs nothing.
+func (s *Service) maySupersede(ctx context.Context, tx *sql.Tx, p *Principal, object string, gone bool) error {
+	g, a, _, ok := splitCoord(object)
+	var kind string
+	if ok {
+		err := tx.QueryRowContext(ctx, `
+			SELECT CASE WHEN a.kind_pk IS NULL THEN 'registry.kind:kind' ELSE ka.group_id || ':' || ka.artifact_id END
+			FROM artifact a LEFT JOIN artifact ka ON ka.pk = a.kind_pk
+			WHERE a.group_id = ? AND a.artifact_id = ? AND EXISTS (SELECT 1 FROM version v WHERE v.artifact_pk = a.pk AND v.status <> 'purged')`,
+			g, a).Scan(&kind)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	if kind != "" {
+		visible, err := canSee(ctx, tx, p, g, false)
+		if err != nil {
+			return err
+		}
+		if !visible {
+			var n int
+			if err := tx.QueryRowContext(ctx, `
+				SELECT count(*) FROM version v JOIN artifact a ON a.pk = v.artifact_pk
+				WHERE a.group_id = ? AND a.artifact_id = ? AND v.shared = 1 AND v.status <> 'purged'`, g, a).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				kind = ""
+			}
+		}
+	}
+	if kind == "" {
+		if gone {
+			return nil
+		}
+		return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("a supersedes edge needs an existing entry you can see, to check who may supersede it; %s isn't one", object)}
+	}
+	pin, _, err := kindRelease(ctx, tx, kind)
+	if err != nil {
+		return err
+	}
+	k, err := s.kindDef(ctx, tx, pin)
+	if err != nil {
+		return err
+	}
+	_, err = mayPromote(ctx, tx, p, &row{group: g}, k, "supersede", true)
+	return err
 }
 
 // manualEdge returns the live manual edge's pk, or 0.

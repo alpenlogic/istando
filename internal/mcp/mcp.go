@@ -2,7 +2,9 @@
 // (newline-delimited JSON-RPC 2.0) whose tools are istando-server's REST
 // routes, one to one (SPEC section 11). It holds one agent's client and
 // nothing else: no database, and no cache, so a purge or yank shows on
-// the next call.
+// the next call. Requests run one at a time, in order: a slow call holds
+// up the next one, and notifications/cancelled is ignored. That suits one
+// agent session.
 package mcp
 
 import (
@@ -13,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"istando.dev/internal/api"
 )
@@ -110,9 +113,19 @@ func readLine(in *bufio.Reader) ([]byte, error) {
 }
 
 func handle(ctx context.Context, line []byte, c *api.Client, version string) *response {
+	if t := bytes.TrimSpace(line); len(t) > 0 && t[0] == '[' {
+		return &response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{errInvalidRequest, "batches are not supported"}}
+	}
 	var req request
 	if err := json.Unmarshal(line, &req); err != nil {
 		return &response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{errParse, "parse error"}}
+	}
+	if req.JSONRPC != "2.0" {
+		id := req.ID
+		if len(id) == 0 {
+			id = json.RawMessage("null")
+		}
+		return &response{JSONRPC: "2.0", ID: id, Error: &rpcError{errInvalidRequest, `want "jsonrpc": "2.0"`}}
 	}
 	if len(req.ID) == 0 {
 		return nil // notifications (initialized, cancelled) need no answer
@@ -139,7 +152,11 @@ func handle(ctx context.Context, line []byte, c *api.Client, version string) *re
 	case "tools/list":
 		list := make([]map[string]any, 0, len(tools))
 		for _, t := range tools {
-			list = append(list, map[string]any{"name": t.name, "description": t.desc, "inputSchema": t.schema})
+			entry := map[string]any{"name": t.name, "description": t.desc, "inputSchema": t.schema}
+			if t.hints != nil {
+				entry["annotations"] = t.hints
+			}
+			list = append(list, entry)
 		}
 		resp.Result = map[string]any{"tools": list}
 	case "tools/call":
@@ -195,12 +212,34 @@ func result(v any, isError bool) map[string]any {
 // decode reads tool arguments strictly: a misspelt field is an error the
 // agent sees, not a silently dropped value.
 func decode(args json.RawMessage, v any) error {
+	if t := bytes.TrimSpace(args); len(t) == 0 || t[0] != '{' {
+		return &api.Error{Code: api.CodeBadRequest, Message: "arguments must be an object"}
+	}
 	d := json.NewDecoder(bytes.NewReader(args))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) {
+			return &api.Error{Code: api.CodeBadRequest, Message: fmt.Sprintf("arguments: %s must be %s", te.Field, jsonType(te.Type.Kind().String()))}
+		}
 		return &api.Error{Code: api.CodeBadRequest, Message: "arguments: " + err.Error()}
 	}
 	return nil
+}
+
+// jsonType names a Go kind the way a JSON Schema does.
+func jsonType(kind string) string {
+	switch {
+	case strings.HasPrefix(kind, "int"), strings.HasPrefix(kind, "uint"):
+		return "an integer"
+	case kind == "bool":
+		return "a boolean"
+	case kind == "slice":
+		return "an array"
+	case kind == "map", kind == "struct":
+		return "an object"
+	}
+	return "a " + kind
 }
 
 const instructions = `Istando is a registry of reusable entries (tasks, prompts, schemas, services, agents, …) addressed as groupId:artifactId:version.

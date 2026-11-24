@@ -358,8 +358,9 @@ func (v *viewer) target(coord string, artifact int64) (*row, error) {
 	return t, nil
 }
 
-// incoming lists the edges that point at r: pinned to it, or floating or
-// artifact references that resolve to it as the caller sees them. A
+// incoming lists the edges that point at r: pinned to it (a manual edge
+// by its coordinate), or floating or artifact references that resolve to
+// it as the caller sees them. A
 // floating reference into a major is not a user of every version in it.
 // A pinned reference whose version is gone dangles and points at nothing.
 func (v *viewer) incoming(r *row) ([]edgeRow, error) {
@@ -379,6 +380,12 @@ func (v *viewer) incoming(r *row) ([]edgeRow, error) {
 	}
 	for _, e := range loose {
 		if pinned(e.objectCoord) {
+			// A manual edge is artifact-scoped, so its object version is
+			// never filled in: match its coordinate. A derived pinned
+			// edge with no version dangles.
+			if e.origin == "manual" && e.objectCoord == r.coord() {
+				pinnedIn = append(pinnedIn, e)
+			}
 			continue
 		}
 		t, err := v.target(e.objectCoord, r.artifactPK)

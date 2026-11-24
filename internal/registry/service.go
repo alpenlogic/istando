@@ -84,6 +84,7 @@ type NeedsUser struct {
 	Coord      string   // the version it is about, if any
 	Rev        int64    // the SNAPSHOT revision
 	MAC        string   // its content MAC
+	Tags       []string // its tags, which the release takes on
 	Confirmers []string // users who may confirm
 	Command    string   // what to run, e.g. istando promote g:a:1.0.0-SNAPSHOT --rev 3 --mac …
 }

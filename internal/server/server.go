@@ -71,8 +71,8 @@ func (s *Server) route(pattern string, h handler) {
 		defer func() {
 			s.log.Info("request", "route", pattern, "principal", who, "status", status, "ms", time.Since(start).Milliseconds())
 		}()
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok {
+		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") {
 			status = writeError(w, &api.Error{Code: api.CodeUnauthenticated, Message: "send Authorization: Bearer <token>"})
 			return
 		}
@@ -155,11 +155,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // decode reads a JSON body strictly: unknown fields are an error, so a
-// misspelt field doesn't silently drop.
+// misspelt field doesn't silently drop. An empty body is an empty object.
 func decode(r *http.Request, v any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
+	if err := d.Decode(v); errors.Is(err, io.EOF) {
+		return nil
+	} else if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			return err

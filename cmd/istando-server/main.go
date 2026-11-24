@@ -90,7 +90,8 @@ func run() error {
 		return command(ctx, svc, flag.Args())
 	}
 
-	srv := &http.Server{Addr: *listen, Handler: server.New(svc, st.DB.PingContext, slog.Default()), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *listen, Handler: server.New(svc, st.DB.PingContext, slog.Default()), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

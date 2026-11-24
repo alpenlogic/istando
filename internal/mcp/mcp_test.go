@@ -184,3 +184,29 @@ func TestUnavailable(t *testing.T) {
 		t.Fatalf("server down: %+v", r[0])
 	}
 }
+
+// Review follow-ups (milestone 6).
+func TestFraming(t *testing.T) {
+	c := agentClient(t)
+	r := session(t, c,
+		`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`,
+		`{"id":2,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get","arguments":["x"]}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get","arguments":{"coord":"a:b:1.0.0","depth":"2"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/list"}`,
+	)
+	if r[0].Error == nil || r[0].Error.Code != errInvalidRequest || r[1].Error == nil || r[1].Error.Code != errInvalidRequest {
+		t.Fatalf("batch / missing jsonrpc: %+v %+v", r[0].Error, r[1].Error)
+	}
+	if !strings.Contains(r[2].Result.Content[0].Text, "arguments must be an object") {
+		t.Fatalf("array arguments: %s", r[2].Result.Content[0].Text)
+	}
+	if !strings.Contains(r[3].Result.Content[0].Text, "depth must be an integer") {
+		t.Fatalf("wrong type: %s", r[3].Result.Content[0].Text)
+	}
+	var b bytes.Buffer
+	json.NewEncoder(&b).Encode(r[4].Result.Tools)
+	if !strings.Contains(b.String(), `"name":"get"`) {
+		t.Fatal("tools/list")
+	}
+}
