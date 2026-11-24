@@ -152,7 +152,8 @@ CREATE TABLE version (
   CHECK (shared = 0 OR state = 'release'),
   CHECK ((status = 'purged') = (content IS NULL)),
   CHECK (status <> 'purged' OR (summary IS NULL AND metadata IS NULL AND replaced_by IS NULL
-         AND purged_by_pk IS NOT NULL AND purged_at IS NOT NULL AND status_reason IS NOT NULL)),
+         AND purged_by_pk IS NOT NULL AND purged_at IS NOT NULL AND status_reason IS NOT NULL
+         AND pre_yank_status IS NULL AND pre_yank_reason IS NULL)),
   CHECK (status = 'purged' OR content_type IS NOT NULL),
   CHECK (status = 'purged' OR (status = 'yanked') = (pre_yank_status IS NOT NULL))
 );
