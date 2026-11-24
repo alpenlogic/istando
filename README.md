@@ -137,6 +137,25 @@ the exact command for you to run after reviewing the entry, for example
 `istando promote user.alice:notes:1.0.0-SNAPSHOT --rev 3 --mac …`.
 `istando help` lists the other commands.
 
+## Keeping your token from your agents
+
+An agent never releases, deletes, purges or administers on its own: it
+gets back a command for you to run. That only holds while the agent
+can't use **your** token. An agent that runs as your OS user (Claude
+Code in your shell, for example) can read `~/.config/istando/token` and
+act as you. Keep them apart:
+
+- run agents as a different OS user, or in a sandbox that can't see your
+  home directory. This is the reliable way;
+- at least deny the token path in the agent's file permissions. For
+  Claude Code, `"permissions": { "deny": ["Read(~/.config/istando/**)"] }`
+  in its settings. A shell command can still read the file, so pair it
+  with a sandbox for shell access.
+
+`istando purge` and `istando group reassign` always ask you to type the
+coordinate or group back on the terminal, with no flag to skip it, so a
+process without a terminal can't confirm them.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).

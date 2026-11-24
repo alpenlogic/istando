@@ -277,7 +277,7 @@ func (v *viewer) edgesOf(r *row, depth int) (out []Neighbor, reached []*row, tru
 		case e.otherVersion.Valid:
 			t, err = v.rowByPK(e.otherVersion.Int64)
 		case e.other.Valid:
-			t, err = v.target(e.objectCoord, e.other.Int64)
+			t, err = v.targetFrom(r, e.objectCoord, e.other.Int64)
 		}
 		if err != nil {
 			return nil, nil, false, err
@@ -326,6 +326,44 @@ func (v *viewer) edgesOf(r *row, depth int) (out []Neighbor, reached []*row, tru
 		reached = append(reached, s)
 	}
 	return out, reached, truncated, nil
+}
+
+// targetFrom is what a floating or artifact reference made by subject
+// stands for. A shared entry means the same thing to everyone, so its
+// references resolve among shared releases only, whoever is looking;
+// anything else resolves as the caller sees it (target).
+func (v *viewer) targetFrom(subject *row, coord string, artifact int64) (*row, error) {
+	if subject == nil || !subject.shared {
+		return v.target(coord, artifact)
+	}
+	key := "shared\x00" + coord
+	if t, ok := v.targets[key]; ok {
+		return t, nil
+	}
+	t, err := newestShared(v.ctx, v.q, artifact, coord)
+	if err != nil {
+		return nil, err
+	}
+	v.targets[key] = t
+	return t, nil
+}
+
+// newestShared is the newest shared, usable release of an artifact, in
+// the major a floating coordinate names; nil if there is none.
+func newestShared(ctx context.Context, q querier, art int64, coord string) (*row, error) {
+	where, args := "", []any{art}
+	if _, _, vs, _ := splitCoord(coord); strings.HasSuffix(vs, ".x") {
+		where = ` AND v.major = ?`
+		args = append(args, strings.TrimSuffix(vs, ".x"))
+	}
+	r, err := scanRow(q.QueryRowContext(ctx, `SELECT `+rowCols+`
+		WHERE v.artifact_pk = ? AND v.shared = 1 AND v.state = 'release' AND v.released_at IS NOT NULL
+		  AND v.status IN ('active','deprecated')`+where+`
+		ORDER BY v.major DESC, v.minor DESC, v.patch DESC LIMIT 1`, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return r, err
 }
 
 // target is what a floating or artifact reference stands for now, as the
@@ -388,7 +426,14 @@ func (v *viewer) incoming(r *row) ([]edgeRow, error) {
 			}
 			continue
 		}
-		t, err := v.target(e.objectCoord, r.artifactPK)
+		var subject *row
+		if e.otherVersion.Valid {
+			subject = &row{}
+			if err := v.q.QueryRowContext(v.ctx, `SELECT shared FROM version WHERE pk = ?`, e.otherVersion.Int64).Scan(&subject.shared); err != nil {
+				return nil, err
+			}
+		}
+		t, err := v.targetFrom(subject, e.objectCoord, r.artifactPK)
 		if err != nil {
 			return nil, err
 		}

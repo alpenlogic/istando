@@ -355,11 +355,12 @@ type GroupAssign struct {
 }
 
 // Reassign moves a group to a new owner. Without Confirm nothing changes
-// and the response says what would.
+// and the response says what would; Confirm carries that response's
+// Digest, and a report that has changed since is refused.
 type Reassign struct {
 	User    string `json:"user,omitempty"`
 	Team    string `json:"team,omitempty"`
-	Confirm bool   `json:"confirm,omitempty"`
+	Confirm string `json:"confirm,omitempty"`
 }
 
 // Reassignment is what a group reassignment changes or breaks.
@@ -369,6 +370,8 @@ type Reassignment struct {
 	To       string   `json:"to"`
 	Affected []string `json:"affected,omitempty"`
 	Breaks   []Issue  `json:"breaks,omitempty"`
+	Existing int      `json:"existing,omitempty"` // R5 breaks already there among the same entries
+	Digest   string   `json:"digest"`
 	Applied  bool     `json:"applied"`
 }
 
@@ -385,12 +388,12 @@ type Shared struct {
 
 // Purge removes released content for good. Leaked is matched in memory
 // and never stored, logged or echoed. Without Confirm nothing changes and
-// the response is the plan.
+// the response is the plan; Confirm carries the plan's Digest.
 type Purge struct {
 	Reason  string `json:"reason"`
 	Scope   string `json:"scope,omitempty"` // version, later, artifact or all
 	Leaked  string `json:"leaked,omitempty"`
-	Confirm bool   `json:"confirm,omitempty"`
+	Confirm string `json:"confirm,omitempty"`
 }
 
 // PurgePlan is what a purge removes.
@@ -398,6 +401,7 @@ type PurgePlan struct {
 	Purged     []string `json:"purged,omitempty"`
 	Deleted    []string `json:"deleted,omitempty"`
 	Dependents []string `json:"dependents,omitempty"`
+	Digest     string   `json:"digest"`
 	Applied    bool     `json:"applied"`
 }
 

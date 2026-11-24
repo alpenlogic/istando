@@ -122,7 +122,7 @@ func (s *Server) reassignGroup(r *http.Request, p *registry.Principal) (int, any
 		return 0, nil, err
 	}
 	return http.StatusOK, &api.Reassignment{Group: out.Group, From: out.From, To: out.To, Affected: out.Affected,
-		Breaks: fromIssues(out.Breaks), Applied: out.Applied}, nil
+		Breaks: fromIssues(out.Breaks), Existing: out.Existing, Digest: out.Digest, Applied: out.Applied}, nil
 }
 
 func (s *Server) share(r *http.Request, p *registry.Principal) (int, any, error) {
@@ -145,12 +145,14 @@ func (s *Server) purge(r *http.Request, p *registry.Principal) (int, any, error)
 	if err := decode(r, &in); err != nil {
 		return 0, nil, err
 	}
-	plan, err := s.svc.Purge(r.Context(), p, registry.PurgeRequest{Coord: r.PathValue("coord"), Reason: in.Reason, Scope: in.Scope, Leaked: in.Leaked}, in.Confirm)
+	plan, err := s.svc.Purge(r.Context(), p, registry.PurgeRequest{Coord: r.PathValue("coord"), Reason: in.Reason, Scope: in.Scope,
+		Leaked: in.Leaked, Confirm: in.Confirm})
 	in.Leaked = ""
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, &api.PurgePlan{Purged: plan.Purged, Deleted: plan.Deleted, Dependents: plan.Dependents, Applied: plan.Applied}, nil
+	return http.StatusOK, &api.PurgePlan{Purged: plan.Purged, Deleted: plan.Deleted, Dependents: plan.Dependents,
+		Digest: plan.Digest, Applied: plan.Applied}, nil
 }
 
 func (s *Server) allowScan(r *http.Request, p *registry.Principal) (int, any, error) {

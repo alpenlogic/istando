@@ -19,7 +19,12 @@ func TestPurge(t *testing.T) {
 
 	req := PurgeRequest{Coord: n100, Reason: "leaked a launch code", Leaked: leak}
 	purge := func(who string, r PurgeRequest, confirm bool) (*PurgePlan, error) {
-		return e.svc.Purge(e.ctx, e.as(who), r, confirm)
+		plan, err := e.svc.Purge(e.ctx, e.as(who), r)
+		if err != nil || !confirm {
+			return plan, err
+		}
+		r.Confirm = plan.Digest
+		return e.svc.Purge(e.ctx, e.as(who), r)
 	}
 	wantCode(t, func() error { _, err := purge("helper", req, false); return err }(), CodeNeedsUser)
 	wantCode(t, func() error { _, err := purge("carol", req, false); return err }(), CodeForbidden)
@@ -84,7 +89,7 @@ func TestPurge(t *testing.T) {
 		t.Fatalf("audit details left: %v %d", err, audits)
 	}
 
-	wantCode(t, func() error { _, err := purge("heather", req, true); return err }(), CodeConflict)
+	wantCode(t, func() error { _, err := purge("heather", req, false); return err }(), CodeConflict)
 	_, err = e.svc.Create(e.ctx, heather, text("user.heather", "notes", "1.0.0-SNAPSHOT", "reuse"))
 	wantCode(t, err, CodeConflict)
 	wantCode(t, func() error {
@@ -100,15 +105,89 @@ func TestPurgeDependents(t *testing.T) {
 	bot := e.put("heather", agent("bot", "1.0.0", llm))
 
 	req := PurgeRequest{Coord: llm, Reason: "bad weights notes"}
-	plan, err := e.svc.Purge(e.ctx, e.as("heather"), req, false)
+	plan, err := e.svc.Purge(e.ctx, e.as("heather"), req)
 	if err != nil || !slices.Contains(plan.Dependents, bot) {
 		t.Fatalf("dry run: %v %+v", err, plan)
 	}
-	if _, err := e.svc.Purge(e.ctx, e.as("heather"), req, true); err != nil {
+	req.Confirm = plan.Digest
+	if _, err := e.svc.Purge(e.ctx, e.as("heather"), req); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e.svc.Resolve(e.ctx, e.as("heather"), bot, ResolveOptions{})
 	if err := wantCode(t, err, CodeInvalid); !strings.Contains(err.Msg, "purged") || !strings.Contains(err.Msg, "bad weights notes") {
 		t.Fatalf("resolve after purge: %v", err)
+	}
+}
+
+// Review follow-ups (milestone 7): the places leaked text hides, and a
+// confirm bound to the plan.
+func TestPurgeFinds(t *testing.T) {
+	e := newEnv(t, true)
+	heather := e.as("heather")
+	plan := func(coord, leaked string) []string {
+		t.Helper()
+		p, err := e.svc.Purge(e.ctx, heather, PurgeRequest{Coord: coord, Reason: "leak", Scope: PurgeAll, Leaked: leaked})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(p.Purged, p.Deleted...)
+	}
+	root := e.release("heather", "user.heather", "root", "1.0.0", "the leak is pa\"ss\\w0rd<&>99 and "+leak)
+
+	// A yank keeps the deprecation reason it replaced.
+	a := e.release("heather", "user.heather", "a", "1.0.0", "a")
+	if err := e.svc.SetStatus(e.ctx, heather, a, Deprecate, "old: "+leak, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.SetStatus(e.ctx, heather, a, Yank, "bad", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := plan(root, leak); !slices.Contains(got, a) {
+		t.Fatalf("pre-yank reason: %v", got)
+	}
+
+	// Metadata is stored as JSON, which escapes quotes and backslashes.
+	w := service("1.0.0")
+	w.Metadata["transport"] = map[string]any{"type": "stdio", "command": `pa"ss\w0rd<&>99`}
+	svc := e.put("heather", w)
+	if got := plan(root, `pa"ss\w0rd<&>99`); !slices.Contains(got, svc) {
+		t.Fatalf("escaped metadata: %v", got)
+	}
+
+	// Tags are lowercased on write.
+	c := e.release("heather", "user.heather", "c", "1.0.0", "c", "tok-9f8e7d6c5b4a3f2e")
+	if got := plan(root, "TOK-9F8E7D6C5B4A3F2E"); !slices.Contains(got, c) {
+		t.Fatalf("tag: %v", got)
+	}
+
+	_, err := e.svc.Purge(e.ctx, heather, PurgeRequest{Coord: root, Reason: "it was " + strings.ToUpper(leak), Leaked: leak})
+	wantCode(t, err, CodeInvalid)
+
+	// A confirm binds to the plan: a version written since is not swept
+	// up unseen.
+	p, err := e.svc.Purge(e.ctx, heather, PurgeRequest{Coord: root, Reason: "leak", Scope: PurgeAll, Leaked: leak})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.create("heather", text("user.heather", "late", "1.0.0-SNAPSHOT", "late copy of "+leak))
+	_, err = e.svc.Purge(e.ctx, heather, PurgeRequest{Coord: root, Reason: "leak", Scope: PurgeAll, Leaked: leak, Confirm: p.Digest})
+	wantCode(t, err, CodeConflict)
+}
+
+// A floating dependent of a purged release is listed with where it will
+// resolve next.
+func TestPurgeFloatingDependents(t *testing.T) {
+	e := newEnv(t, true)
+	e.put("heather", model("1.0.0"))
+	e.put("heather", service("1.0.0"))
+	s11 := e.put("heather", service("1.1.0"))
+	bot := e.put("heather", agent("bot", "1.0.0", "user.heather:llm:1.0.0"))
+	p, err := e.svc.Purge(e.ctx, e.as("heather"), PurgeRequest{Coord: s11, Reason: "bad"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bot + ": user.heather:svc:1.x will resolve to user.heather:svc:1.0.0"
+	if !slices.Contains(p.Dependents, want) {
+		t.Fatalf("dependents: %v", p.Dependents)
 	}
 }

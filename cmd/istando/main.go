@@ -45,7 +45,7 @@ Releases
   yank COORD -reason R
   unyank COORD
   share COORD [-closure]                   admin: show a release to every user
-  purge COORD -reason R [-scope S] [-leaked-file F|-] [-yes]
+  purge COORD -reason R [-scope S] [-leaked-file F|-]
                                            admin: remove released content for good
 
 Administration (admin, except team members for a team's maintainer)
@@ -58,7 +58,7 @@ Administration (admin, except team members for a team's maintainer)
   team set TEAM USER -role member|maintainer
   team remove TEAM USER
   group assign GROUP (-user U | -team T)
-  group reassign GROUP (-user U | -team T) [-yes]
+  group reassign GROUP (-user U | -team T)
   allow-scan COORD -path P -rule R         approve a scanner false positive; span on stdin
 `
 
@@ -88,7 +88,7 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	c := &api.Client{BaseURL: *server, Token: token, HTTP: &http.Client{Timeout: 5 * time.Minute}}
-	cmd := &command{ctx: ctx, c: c, out: os.Stdout}
+	cmd := &command{ctx: ctx, c: c, out: os.Stdout, confirm: ttyConfirm}
 	return cmd.dispatch(global.Args())
 }
 
@@ -111,6 +111,8 @@ type command struct {
 	ctx context.Context
 	c   *api.Client
 	out io.Writer
+	// confirm asks a person to type want back; ttyConfirm by default.
+	confirm func(prompt, want string) error
 }
 
 // flags parses args with flags and positional arguments in any order,
@@ -323,15 +325,17 @@ func (c *command) dispatch(args []string) error {
 	return fmt.Errorf("unknown command %q (istando help)", name)
 }
 
-// purge shows the plan first, then asks for the coordinate to be typed
-// back. The leaked text comes from a file or stdin, never a flag, so it
-// stays out of shell history and process listings; it is never printed.
+// purge shows the plan first, then asks on the terminal for the
+// coordinate to be typed back; there is no flag to skip that, so nothing
+// without a terminal (an agent's shell) can confirm a purge. The confirm
+// carries the plan's digest, so the server applies only what was shown.
+// The leaked text comes from a file or stdin, never a flag, so it stays
+// out of shell history and process listings; it is never printed.
 func (c *command) purge(args []string) error {
 	fs := flag.NewFlagSet("purge", flag.ContinueOnError)
 	reason := fs.String("reason", "", "")
 	scope := fs.String("scope", "", "")
 	leakedFile := fs.String("leaked-file", "", "")
-	yes := fs.Bool("yes", false, "")
 	pos, err := flags(fs, args, 1)
 	if err != nil {
 		return err
@@ -357,12 +361,10 @@ func (c *command) purge(args []string) error {
 	for _, d := range plan.Dependents {
 		c.printf("  breaks  %s (depends on it)\n", d)
 	}
-	if !*yes {
-		if err := confirm("This cannot be undone. Type "+coord+" to purge: ", coord); err != nil {
-			return err
-		}
+	if err := c.confirm("This cannot be undone. Type "+coord+" to purge: ", coord); err != nil {
+		return err
 	}
-	req.Confirm = true
+	req.Confirm = plan.Digest
 	if plan, err = c.c.Purge(c.ctx, coord, req); err != nil {
 		return err
 	}
@@ -390,12 +392,12 @@ func readSecret(path string) (string, error) {
 	return s, nil
 }
 
-// confirm asks on the terminal (not stdin, which may carry the leaked
+// ttyConfirm asks on the terminal (not stdin, which may carry the leaked
 // text) for want to be typed back.
-func confirm(prompt, want string) error {
+func ttyConfirm(prompt, want string) error {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return errors.New("no terminal to confirm on; review the plan and pass -yes")
+		return errors.New("no terminal to confirm on; a person runs this command")
 	}
 	defer tty.Close()
 	fmt.Fprint(tty, prompt)
@@ -534,7 +536,6 @@ func (c *command) group(args []string) error {
 	fs := flag.NewFlagSet("group "+args[0], flag.ContinueOnError)
 	user := fs.String("user", "", "")
 	team := fs.String("team", "", "")
-	yes := fs.Bool("yes", false, "")
 	pos, err := flags(fs, args[1:], 1)
 	if err != nil {
 		return err
@@ -556,12 +557,13 @@ func (c *command) group(args []string) error {
 		for _, b := range r.Breaks {
 			c.printf("  breaks: %s\n", b.Message)
 		}
-		if !*yes {
-			if err := confirm("Type "+pos[0]+" to reassign: ", pos[0]); err != nil {
-				return err
-			}
+		if r.Existing > 0 {
+			c.printf("  (%d break(s) already there among these entries)\n", r.Existing)
 		}
-		req.Confirm = true
+		if err := c.confirm("Type "+pos[0]+" to reassign: ", pos[0]); err != nil {
+			return err
+		}
+		req.Confirm = r.Digest
 		if _, err := c.c.ReassignGroup(c.ctx, pos[0], req); err != nil {
 			return err
 		}

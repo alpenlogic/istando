@@ -56,7 +56,8 @@ func serve(t *testing.T) *api.Client {
 func runCLI(t *testing.T, c *api.Client, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := (&command{ctx: context.Background(), c: c, out: &out}).dispatch(args)
+	yes := func(prompt, want string) error { return nil }
+	err := (&command{ctx: context.Background(), c: c, out: &out, confirm: yes}).dispatch(args)
 	return out.String(), err
 }
 
@@ -121,7 +122,7 @@ func TestAdministration(t *testing.T) {
 	}
 
 	must(t, admin, "principal", "add", "-name", "dan", "-type", "user")
-	if out = must(t, admin, "group", "reassign", "ops", "-user", "dan", "-yes"); !strings.Contains(out, "team ops -> user dan") {
+	if out = must(t, admin, "group", "reassign", "ops", "-user", "dan"); !strings.Contains(out, "team ops -> user dan") {
 		t.Fatalf("reassign: %q", out)
 	}
 	if out = must(t, admin, "token", "revoke", "helper"); out != "revoked 1 token(s) of helper\n" {
@@ -150,7 +151,7 @@ func TestPurge(t *testing.T) {
 	if err := os.WriteFile(f, []byte(leak+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := must(t, admin, "purge", "user.heather:notes:1.0.0", "-reason", "pager pin", "-leaked-file", f, "-yes")
+	out := must(t, admin, "purge", "user.heather:notes:1.0.0", "-reason", "pager pin", "-leaked-file", f)
 	if strings.Contains(out, leak) || !strings.Contains(out, "purge   user.heather:notes:1.0.0") || !strings.HasSuffix(out, "purged 2, deleted 0\n") {
 		t.Fatalf("purge: %q", out)
 	}

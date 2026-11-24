@@ -34,8 +34,9 @@ type Resolution struct {
 
 // Resolve computes the closure of an entry over derived dependency edges
 // (never manual ones), with exact versions (SPEC section 5). A floating
-// reference resolves to the newest usable release in its major and is
-// reported with the version it resolved to. A reference to something
+// reference resolves to the newest usable release in its major (among
+// shared releases, when the entry making it is shared) and is reported
+// with the version it resolved to. A reference to something
 // missing, invisible, purged or (unless allowed) yanked fails the
 // resolution.
 //
@@ -142,7 +143,7 @@ func resolveOnce(ctx context.Context, v *viewer, root *row, opt ResolveOptions, 
 					}
 				}
 				if t == nil {
-					if t, err = v.target(e.objectCoord, e.other.Int64); err != nil {
+					if t, err = v.targetFrom(n.r, e.objectCoord, e.other.Int64); err != nil {
 						return nil, nil, err
 					}
 					if t == nil || !t.released() {

@@ -189,6 +189,21 @@ func (s *Service) AssignGroup(ctx context.Context, p *Principal, group string, t
 		if n > 0 {
 			return &Error{Code: CodeConflict, Msg: group + " already has an owner; reassign it instead"}
 		}
+		// Carving a subgroup with entries out of its parent's owner moves
+		// them: that's a reassignment, with its report.
+		decided, err := ownerRow(ctx, tx, group)
+		if err != nil {
+			return err
+		}
+		if decided != "" {
+			moving, err := groupVersions(ctx, tx, group, decided)
+			if err != nil {
+				return err
+			}
+			if len(moving) > 0 {
+				return &Error{Code: CodeConflict, Msg: fmt.Sprintf("%d version(s) under %s are owned through %s; reassign %s to see what changes", len(moving), group, decided, group)}
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO group_owner (group_id, owner_user_pk, owner_team_pk) VALUES (?, ?, ?)`, group, user, team); err != nil {
 			return err
 		}
@@ -205,15 +220,21 @@ type Reassignment struct {
 	Affected []string
 	// Breaks are references rule R5 would no longer allow, in or out of
 	// the group. Confirming accepts them.
-	Breaks  []validate.Issue
-	Applied bool
+	Breaks []validate.Issue
+	// Existing counts the R5 breaks among the same entries already there
+	// before the move.
+	Existing int
+	Digest   string // binds a confirm to this report
+	Applied  bool
 }
 
 // ReassignGroup moves a group (and the groups beneath it without an
-// owner of their own) to a new owner. Without confirm it changes nothing
-// and reports what would change or break; with confirm it applies the
-// same change (SPEC section 7).
-func (s *Service) ReassignGroup(ctx context.Context, p *Principal, group string, to GroupOwner, confirm bool) (*Reassignment, error) {
+// owner of their own) to a new owner. A group that inherits its owner
+// gets one of its own, carving it out. With an empty confirm it changes
+// nothing and reports what would change or break; confirm carries that
+// report's Digest, and a report that has changed since is refused (SPEC
+// section 7).
+func (s *Service) ReassignGroup(ctx context.Context, p *Principal, group string, to GroupOwner, confirm string) (*Reassignment, error) {
 	if err := requireAdmin(p, "reassign groups"); err != nil {
 		return nil, err
 	}
@@ -226,23 +247,29 @@ func (s *Service) ReassignGroup(ctx context.Context, p *Principal, group string,
 		if err != nil {
 			return err
 		}
-		var u, t sql.NullInt64
-		err = tx.QueryRowContext(ctx, `SELECT owner_user_pk, owner_team_pk FROM group_owner WHERE group_id = ?`, group).Scan(&u, &t)
-		if errors.Is(err, sql.ErrNoRows) {
-			return &Error{Code: CodeNotFound, Msg: group + " has no owner of its own; assign it instead"}
-		}
+		decided, err := ownerRow(ctx, tx, group)
 		if err != nil {
+			return err
+		}
+		if decided == "" {
+			return &Error{Code: CodeNotFound, Msg: "nobody owns " + group + "; assign it instead"}
+		}
+		var u, t sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT owner_user_pk, owner_team_pk FROM group_owner WHERE group_id = ?`, decided).Scan(&u, &t); err != nil {
 			return err
 		}
 		if out.From, err = ownerName(ctx, tx, u, t); err != nil {
 			return err
 		}
-		affected, err := groupVersions(ctx, tx, group)
+		if decided != group {
+			out.From += " (through " + decided + ")"
+		}
+		affected, err := groupVersions(ctx, tx, group, decided)
 		if err != nil {
 			return err
 		}
 		for _, r := range affected {
-			if !r.shared {
+			if !r.shared && r.state != "promoted" {
 				out.Affected = append(out.Affected, r.coord())
 			}
 		}
@@ -255,7 +282,11 @@ func (s *Service) ReassignGroup(ctx context.Context, p *Principal, group string,
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE group_owner SET owner_user_pk = ?, owner_team_pk = ? WHERE group_id = ?`, user, team, group); err != nil {
+		out.Existing = len(before)
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO group_owner (group_id, owner_user_pk, owner_team_pk) VALUES (?, ?, ?)
+			ON CONFLICT (group_id) DO UPDATE SET owner_user_pk = excluded.owner_user_pk, owner_team_pk = excluded.owner_team_pk`,
+			group, user, team); err != nil {
 			return err
 		}
 		after, err := r5Breaks(ctx, tx, subjects)
@@ -267,8 +298,16 @@ func (s *Service) ReassignGroup(ctx context.Context, p *Principal, group string,
 				out.Breaks = append(out.Breaks, b)
 			}
 		}
-		if !confirm {
+		var lines []string
+		for _, b := range out.Breaks {
+			lines = append(lines, b.Path+" "+b.Msg)
+		}
+		out.Digest = digest([]string{out.From, out.To}, out.Affected, lines)
+		if confirm == "" {
 			return errDryRun
+		}
+		if confirm != out.Digest {
+			return &Error{Code: CodeConflict, Msg: "the reassignment report changed since it was reviewed; review it again"}
 		}
 		out.Applied = true
 		return audit(ctx, tx, p.PK, nil, "group.reassign", group,
@@ -293,10 +332,10 @@ func ownerName(ctx context.Context, q querier, u, t sql.NullInt64) (string, erro
 	return "team " + name, err
 }
 
-// groupVersions are the unpurged versions whose owner is group's own
-// group_owner row: the group itself, and groups beneath it that have no
-// closer owner.
-func groupVersions(ctx context.Context, q querier, group string) ([]*row, error) {
+// groupVersions are the unpurged versions in group and beneath it whose
+// owner is decided by the group_owner row of decided: the ones a new
+// owner for group would move.
+func groupVersions(ctx context.Context, q querier, group, decided string) ([]*row, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+rowColsNoContent+`
 		WHERE (a.group_id = ? OR a.group_id LIKE ? ESCAPE '\') AND v.status <> 'purged'
 		ORDER BY a.group_id, a.artifact_id, v.major, v.minor, v.patch, v.snapshot`, group, likePrefix(group+"."))
@@ -311,7 +350,7 @@ func groupVersions(ctx context.Context, q querier, group string) ([]*row, error)
 	for _, r := range all {
 		if g, err := ownerRow(ctx, q, r.group); err != nil {
 			return nil, err
-		} else if g == group {
+		} else if g == decided {
 			out = append(out, r)
 		}
 	}
@@ -392,13 +431,18 @@ func referrers(ctx context.Context, q querier, targets []*row) ([]*row, error) {
 func r5Breaks(ctx context.Context, q querier, versions []*row) ([]validate.Issue, error) {
 	var out []validate.Issue
 	for _, r := range versions {
+		if r.state == "promoted" {
+			continue // its release stands for it
+		}
 		refs, err := edgeRefs(ctx, q, r)
 		if err != nil {
 			return nil, err
 		}
 		var issues []validate.Issue
 		if r.shared {
-			issues, err = sharedAudience(ctx, q, refs)
+			// Manual edges annotate; what everyone must see is what the
+			// entry needs (Share refuses unshared manual targets).
+			issues, err = sharedAudience(ctx, q, derivedOnly(refs))
 		} else {
 			issues, err = audience(ctx, q, r.group, refs)
 		}
@@ -415,8 +459,8 @@ func r5Breaks(ctx context.Context, q querier, versions []*row) ([]validate.Issue
 
 // edgeRefs lists a version's references with their current targets, as
 // the registry stands rather than as any caller sees it. A floating
-// reference targets the newest usable release in its major; dangling
-// references are left out.
+// reference targets the newest usable release in its major, or for a
+// shared entry the newest shared one; dangling references are left out.
 func edgeRefs(ctx context.Context, q querier, r *row) ([]ref, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT e.object_coord, ifnull(e.source_field, ''), e.object_pk, e.object_version_pk FROM edge e
@@ -447,12 +491,15 @@ func edgeRefs(ctx context.Context, q querier, r *row) ([]ref, error) {
 	var out []ref
 	for _, e := range edges {
 		var t *row
-		if e.ver.Valid {
+		switch {
+		case e.ver.Valid:
 			t, err = scanRow(q.QueryRowContext(ctx, `SELECT `+rowColsNoContent+` WHERE v.pk = ?`, e.ver.Int64))
-		} else {
+		case r.shared:
+			t, err = newestShared(ctx, q, e.art, e.coord)
+		default:
 			t, err = newestUsable(ctx, q, e.art, e.coord)
 		}
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && t == nil) {
 			continue
 		}
 		if err != nil {
@@ -478,6 +525,16 @@ func newestUsable(ctx context.Context, q querier, art int64, coord string) (*row
 	return scanRow(q.QueryRowContext(ctx, `SELECT `+rowColsNoContent+`
 		WHERE v.artifact_pk = ? AND v.state = 'release' AND v.released_at IS NOT NULL AND v.status IN ('active','deprecated')`+where+`
 		ORDER BY v.major DESC, v.minor DESC, v.patch DESC LIMIT 1`, args...))
+}
+
+func derivedOnly(refs []ref) []ref {
+	var out []ref
+	for _, e := range refs {
+		if e.path != "related" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // sharedAudience is rule R5 for a shared entry: everyone sees it, so it
@@ -513,8 +570,10 @@ func sharedOrSystem(ctx context.Context, q querier, coord string) (bool, error) 
 
 // Share makes a release visible to every user (an admin's call). Rule R5:
 // a shared entry references shared or system entries only. With closure,
-// the releases it references are shared too, recursively; without it, an
-// unshared reference refuses the share and is named.
+// the releases it depends on (derived edges, as resolve walks them) are
+// shared too, recursively; without it, an unshared one refuses the share
+// and is named. Manual edges never widen a share: an unshared manual
+// target refuses it.
 func (s *Service) Share(ctx context.Context, p *Principal, coord string, closure bool) ([]string, error) {
 	if err := requireAdmin(p, "share entries"); err != nil {
 		return nil, err
@@ -553,8 +612,20 @@ func (s *Service) Share(ctx context.Context, p *Principal, coord string, closure
 				if err != nil {
 					return err
 				}
+				if !pinned(e.coord) && e.path != "related" {
+					// Once shared, a floating reference resolves among
+					// shared releases: one already there will do.
+					if ns, err := newestShared(ctx, tx, t.artifactPK, e.coord); err != nil {
+						return err
+					} else if ns != nil {
+						continue
+					}
+				}
 				switch {
 				case seen[t.pk]:
+				case e.path == "related":
+					blocked = append(blocked, validate.Issue{Layer: "3", Rule: "R5", Path: e.path,
+						Msg: fmt.Sprintf("%s is related to %s, which is not shared; unrelate it or share it first", r.coord(), t.coord())})
 				case !closure:
 					blocked = append(blocked, validate.Issue{Layer: "3", Rule: "R5", Path: e.path,
 						Msg: fmt.Sprintf("%s references %s, which is not shared; share with closure, or share it first", r.coord(), t.coord())})
@@ -608,6 +679,22 @@ func (s *Service) DisablePrincipal(ctx context.Context, p *Principal, name strin
 			if n == 1 {
 				return &Error{Code: CodeConflict, Msg: name + " is the last enabled admin"}
 			}
+		}
+		// As with RemoveMember, a team with members keeps a maintainer.
+		var team string
+		err = tx.QueryRowContext(ctx, `
+			SELECT t.name FROM team_member m JOIN team t ON t.pk = m.team_pk
+			WHERE m.principal_pk = ? AND m.role = 'maintainer'
+			  AND NOT EXISTS (SELECT 1 FROM team_member o JOIN principal op ON op.pk = o.principal_pk
+			                  WHERE o.team_pk = m.team_pk AND o.role = 'maintainer' AND o.principal_pk <> m.principal_pk AND op.disabled_at IS NULL)
+			  AND EXISTS (SELECT 1 FROM team_member o JOIN principal op ON op.pk = o.principal_pk
+			              WHERE o.team_pk = m.team_pk AND o.principal_pk <> m.principal_pk AND op.disabled_at IS NULL)
+			ORDER BY t.name LIMIT 1`, pk).Scan(&team)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if team != "" {
+			return &Error{Code: CodeConflict, Msg: fmt.Sprintf("%s is the only maintainer of team %s; make someone else maintainer first", name, team)}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE principal SET disabled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE pk = ?`, pk); err != nil {
 			return err
