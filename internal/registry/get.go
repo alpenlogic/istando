@@ -31,7 +31,12 @@ type Entry struct {
 	ReleasedAt   string
 	PurgedBy     string // tombstones only
 	PurgedAt     string
-	Neighbors    []Neighbor
+	// Neighbors lists edges, not distinct entries: an entry reached by
+	// two edges appears twice.
+	Neighbors []Neighbor
+	// Truncated is set when the neighborhood hit MaxEdgesPerList or
+	// MaxNeighbors; search finds the rest.
+	Truncated bool
 }
 
 // Neighbor is an entry one or more edges away.
@@ -57,8 +62,13 @@ type GetOptions struct {
 	Depth int
 }
 
-// MaxDepth bounds a neighborhood.
-const MaxDepth = 3
+// Neighborhood bounds: depth, edges listed per direction per entry, and
+// edges in all.
+const (
+	MaxDepth        = 3
+	MaxEdgesPerList = 50
+	MaxNeighbors    = 500
+)
 
 // Get returns one version. coord is exact (g:a:1.2.3, g:a:1.2.3-SNAPSHOT),
 // floating (g:a:1.x: the newest usable release in that major) or an
@@ -119,12 +129,12 @@ func (s *Service) Get(ctx context.Context, p *Principal, coord string, opt GetOp
 	if e.Tags, err = v.tags(r.pk); err != nil {
 		return nil, err
 	}
-	e.Neighbors, err = v.neighborhood(r, depth)
+	e.Neighbors, e.Truncated, err = v.neighborhood(r, depth)
 	return e, err
 }
 
 func newViewer(ctx context.Context, q querier, p *Principal) *viewer {
-	return &viewer{ctx: ctx, q: q, p: p, seen: map[string]bool{}, owners: map[string]string{}, names: map[int64]string{}}
+	return &viewer{ctx: ctx, q: q, p: p, seen: map[string]bool{}, owners: map[string]string{}, names: map[int64]string{}, targets: map[string]*row{}}
 }
 
 func (v *viewer) name(pk int64) (string, error) {
@@ -193,18 +203,24 @@ func (v *viewer) newestVisible(artifact int64) (*row, error) {
 // can't see is absent: an incoming edge from an invisible entry is not
 // listed, and an outgoing reference to one shows as dangling, with only
 // the coordinate the entry's own fields already contain.
-func (v *viewer) neighborhood(start *row, depth int) ([]Neighbor, error) {
-	var out []Neighbor
+func (v *viewer) neighborhood(start *row, depth int) (out []Neighbor, truncated bool, err error) {
 	visited := map[int64]bool{start.pk: true}
 	frontier := []*row{start}
 	for d := 1; d <= depth && len(frontier) > 0; d++ {
 		var next []*row
 		for _, r := range frontier {
-			ns, reached, err := v.edgesOf(r, d)
+			ns, reached, cut, err := v.edgesOf(r, d)
 			if err != nil {
-				return nil, err
+				return nil, false, err
+			}
+			truncated = truncated || cut
+			if room := MaxNeighbors - len(out); len(ns) > room {
+				ns, truncated = ns[:room], true
 			}
 			out = append(out, ns...)
+			if len(out) >= MaxNeighbors {
+				return out, true, nil
+			}
 			for _, n := range reached {
 				if !visited[n.pk] {
 					visited[n.pk] = true
@@ -214,7 +230,7 @@ func (v *viewer) neighborhood(start *row, depth int) ([]Neighbor, error) {
 		}
 		frontier = next
 	}
-	return out, nil
+	return out, truncated, nil
 }
 
 type edgeRow struct {
@@ -240,17 +256,19 @@ func (v *viewer) edgeRows(query string, args ...any) ([]edgeRow, error) {
 }
 
 // edgesOf lists the edges out of and into one version (and its artifact's
-// manual edges), and the visible versions they reach.
-func (v *viewer) edgesOf(r *row, depth int) ([]Neighbor, []*row, error) {
-	var out []Neighbor
-	var reached []*row
+// manual edges), and the visible versions they reach, at most
+// MaxEdgesPerList each way.
+func (v *viewer) edgesOf(r *row, depth int) (out []Neighbor, reached []*row, truncated bool, err error) {
 	outs, err := v.edgeRows(`
 		SELECT rel.artifact_id, e.origin, ifnull(e.source_field, ''), e.object_coord, e.object_pk, e.object_version_pk
 		FROM edge e JOIN artifact rel ON rel.pk = e.relation_pk
 		WHERE e.removed_at IS NULL AND (e.subject_version_pk = ? OR (e.subject_version_pk IS NULL AND e.subject_pk = ?))
-		ORDER BY e.pk`, r.pk, r.artifactPK)
+		ORDER BY e.pk LIMIT ?`, r.pk, r.artifactPK, MaxEdgesPerList+1)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
+	}
+	if len(outs) > MaxEdgesPerList {
+		outs, truncated = outs[:MaxEdgesPerList], true
 	}
 	for _, e := range outs {
 		n := Neighbor{Depth: depth, From: r.coord(), Relation: e.relation, Direction: "out", Origin: e.origin, Field: e.field, Coord: e.objectCoord}
@@ -259,23 +277,10 @@ func (v *viewer) edgesOf(r *row, depth int) ([]Neighbor, []*row, error) {
 		case e.otherVersion.Valid:
 			t, err = v.rowByPK(e.otherVersion.Int64)
 		case e.other.Valid:
-			// Floating or artifact reference: what it resolves to now.
-			var tg *row
-			if target, ok, rerr := (&reg{q: v.q, p: v.p}).Resolve(v.ctx, e.objectCoord); rerr != nil {
-				err = rerr
-			} else if ok {
-				if pk, perr := versionPK(v.ctx, v.q, target.Coord); perr != nil {
-					err = perr
-				} else {
-					tg, err = v.rowByPK(pk)
-				}
-			} else if !pinned(e.objectCoord) && !strings.Contains(e.objectCoord, ".x") {
-				tg, err = v.newestVisible(e.other.Int64) // an artifact with no usable release yet
-			}
-			t = tg
+			t, err = v.target(e.objectCoord, e.other.Int64)
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		if t == nil {
 			n.Dangling = true
@@ -283,19 +288,16 @@ func (v *viewer) edgesOf(r *row, depth int) ([]Neighbor, []*row, error) {
 			continue
 		}
 		if err := v.fill(&n, t); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		out = append(out, n)
 		reached = append(reached, t)
 	}
-	ins, err := v.edgeRows(`
-		SELECT rel.artifact_id, e.origin, ifnull(e.source_field, ''), e.object_coord, e.subject_pk, e.subject_version_pk
-		FROM edge e JOIN artifact rel ON rel.pk = e.relation_pk
-		WHERE e.removed_at IS NULL AND (e.object_version_pk = ? OR (e.object_version_pk IS NULL AND e.object_pk = ?))
-		ORDER BY e.pk`, r.pk, r.artifactPK)
+	ins, err := v.incoming(r)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
+	count := 0
 	for _, e := range ins {
 		var s *row
 		if e.otherVersion.Valid {
@@ -304,21 +306,90 @@ func (v *viewer) edgesOf(r *row, depth int) ([]Neighbor, []*row, error) {
 			s, err = v.newestVisible(e.other.Int64)
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		// Invisible subjects are absent; a promoted SNAPSHOT is
 		// represented by its release.
 		if s == nil || s.state == "promoted" || s.pk == r.pk {
 			continue
 		}
+		if count == MaxEdgesPerList {
+			truncated = true
+			break
+		}
+		count++
 		n := Neighbor{Depth: depth, From: r.coord(), Relation: e.relation, Direction: "in", Origin: e.origin, Field: e.field}
 		if err := v.fill(&n, s); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		out = append(out, n)
 		reached = append(reached, s)
 	}
-	return out, reached, nil
+	return out, reached, truncated, nil
+}
+
+// target is what a floating or artifact reference stands for now, as the
+// caller sees it: the newest usable release in the major (g:a:N.x) or
+// overall (g:a), or for an artifact with no usable release yet, its
+// newest visible version. nil if nothing visible is there.
+func (v *viewer) target(coord string, artifact int64) (*row, error) {
+	if t, ok := v.targets[coord]; ok {
+		return t, nil
+	}
+	var t *row
+	target, ok, err := (&reg{q: v.q, p: v.p}).Resolve(v.ctx, coord)
+	switch {
+	case err != nil:
+		return nil, err
+	case ok:
+		pk, err := versionPK(v.ctx, v.q, target.Coord)
+		if err != nil {
+			return nil, err
+		}
+		if t, err = v.rowByPK(pk); err != nil {
+			return nil, err
+		}
+	case !pinned(coord) && !strings.HasSuffix(coord, ".x"):
+		if t, err = v.newestVisible(artifact); err != nil {
+			return nil, err
+		}
+	}
+	v.targets[coord] = t
+	return t, nil
+}
+
+// incoming lists the edges that point at r: pinned to it, or floating or
+// artifact references that resolve to it as the caller sees them. A
+// floating reference into a major is not a user of every version in it.
+// A pinned reference whose version is gone dangles and points at nothing.
+func (v *viewer) incoming(r *row) ([]edgeRow, error) {
+	pinnedIn, err := v.edgeRows(`
+		SELECT rel.artifact_id, e.origin, ifnull(e.source_field, ''), e.object_coord, e.subject_pk, e.subject_version_pk
+		FROM edge e JOIN artifact rel ON rel.pk = e.relation_pk
+		WHERE e.removed_at IS NULL AND e.object_version_pk = ? ORDER BY e.pk`, r.pk)
+	if err != nil {
+		return nil, err
+	}
+	loose, err := v.edgeRows(`
+		SELECT rel.artifact_id, e.origin, ifnull(e.source_field, ''), e.object_coord, e.subject_pk, e.subject_version_pk
+		FROM edge e JOIN artifact rel ON rel.pk = e.relation_pk
+		WHERE e.removed_at IS NULL AND e.object_version_pk IS NULL AND e.object_pk = ? ORDER BY e.pk`, r.artifactPK)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range loose {
+		if pinned(e.objectCoord) {
+			continue
+		}
+		t, err := v.target(e.objectCoord, r.artifactPK)
+		if err != nil {
+			return nil, err
+		}
+		if t != nil && t.pk == r.pk {
+			pinnedIn = append(pinnedIn, e)
+		}
+	}
+	return pinnedIn, nil
 }
 
 func (v *viewer) fill(n *Neighbor, r *row) error {

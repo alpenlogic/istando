@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -164,5 +165,70 @@ func TestNeighborhoodVisibility(t *testing.T) {
 	got, _ = e.svc.Get(e.ctx, e.as("heather"), rec, GetOptions{})
 	if len(got.Neighbors) != 1 {
 		t.Fatalf("heather: %+v", got.Neighbors)
+	}
+}
+
+// Review follow-ups (milestone 5).
+
+// A floating reference is an incoming edge only of the version it
+// resolves to, in Get and in search's related count.
+func TestIncomingFloatingLandsOnOneVersion(t *testing.T) {
+	e := resolveEnv(t)
+	e.put("heather", service("2.0.0"))
+	for _, tt := range []struct {
+		coord string
+		users int
+	}{{"user.heather:svc:1.0.0", 0}, {"user.heather:svc:1.1.0", 1}, {"user.heather:svc:2.0.0", 0}} {
+		got, err := e.svc.Get(e.ctx, e.as("heather"), tt.coord, GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Neighbors) != tt.users {
+			t.Errorf("%s: neighbors %+v", tt.coord, got.Neighbors)
+		}
+		res, err := e.svc.Search(e.ctx, e.as("heather"), Query{ArtifactID: "svc", Version: strings.TrimPrefix(tt.coord, "user.heather:svc:")})
+		if err != nil || len(res.Hits) != 1 || res.Hits[0].Related != tt.users {
+			t.Errorf("%s: related %+v %v", tt.coord, res, err)
+		}
+	}
+}
+
+// Two floating references into one major share one version; into
+// different majors they conflict.
+func TestResolveFloatingShared(t *testing.T) {
+	e := resolveEnv(t)
+	e.put("heather", service("2.0.0"))
+	task := func(art, agentRef, tool string) string {
+		return e.put("heather", Write{GroupID: "user.heather", ArtifactID: art, Version: "1.0.0-SNAPSHOT", Kind: "task", Summary: "Watch.",
+			Metadata: map[string]any{"trigger": map[string]any{"every": "1h"}, "agentRef": agentRef, "tools": []any{tool},
+				"output": map[string]any{"schemaRef": e.put("heather", Write{GroupID: "user.heather", ArtifactID: art + "-out", Version: "1.0.0-SNAPSHOT",
+					Kind: "schema", Summary: "Output.", Body: []byte(`{"type":"object"}`)})}},
+			Body: []byte("Watch the quotes.")})
+	}
+	ok := task("same", "user.heather:bot:1.0.0", "user.heather:svc:1.x#get_quotes")
+	r, err := e.svc.Resolve(e.ctx, e.as("heather"), ok, ResolveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(coords(r), "user.heather:svc:"); n != 1 {
+		t.Fatalf("svc chosen %d times: %s", n, coords(r))
+	}
+}
+
+// A neighborhood is bounded per edge list.
+func TestNeighborhoodTruncated(t *testing.T) {
+	e := newEnv(t, true)
+	rec := e.put("heather", Write{GroupID: "user.heather", ArtifactID: "rec", Version: "1.0.0-SNAPSHOT", Kind: "schema",
+		Summary: "A record.", Body: []byte(`{"type":"object"}`)})
+	for i := 0; i <= MaxEdgesPerList; i++ {
+		e.create("heather", Write{GroupID: "user.heather", ArtifactID: fmt.Sprintf("rows%d", i), Version: "1.0.0-SNAPSHOT", Kind: "csv",
+			Summary: "Rows.", Metadata: map[string]any{"rowSchemaRef": rec}, Body: []byte("a\n1\n")})
+	}
+	got, err := e.svc.Get(e.ctx, e.as("heather"), rec, GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Truncated || len(got.Neighbors) != MaxEdgesPerList {
+		t.Fatalf("truncated %v, %d neighbors", got.Truncated, len(got.Neighbors))
 	}
 }

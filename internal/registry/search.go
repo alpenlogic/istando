@@ -439,12 +439,13 @@ func decodeCursor(c, qh string) (int, error) {
 
 // viewer caches what one caller sees during a search.
 type viewer struct {
-	ctx    context.Context
-	q      querier
-	p      *Principal
-	seen   map[string]bool   // group -> visible (unshared)
-	owners map[string]string // group -> audience
-	names  map[int64]string  // principal pk -> name
+	ctx     context.Context
+	q       querier
+	p       *Principal
+	seen    map[string]bool   // group -> visible (unshared)
+	owners  map[string]string // group -> audience
+	names   map[int64]string  // principal pk -> name
+	targets map[string]*row   // floating or artifact coordinate -> what it resolves to
 }
 
 func (v *viewer) sees(group string, shared bool) (bool, error) {
@@ -511,20 +512,16 @@ func (v *viewer) hit(c *candidate) (Hit, error) {
 }
 
 // related counts the visible edges out of and into a version (and its
-// artifact's manual edges). A promoted SNAPSHOT's edges are counted
-// through its release only. Dangling edges and edges whose other end the
-// caller can't see are not counted: invisible means nonexistent.
+// artifact's manual edges), the same edges Get's neighborhood lists at
+// depth 1: dangling edges, edges whose other end the caller can't see,
+// promoted SNAPSHOT subjects, and floating references that resolve to
+// another version are not counted.
 func (v *viewer) related(r *row) (int, error) {
 	rows, err := v.q.QueryContext(v.ctx, `
 		SELECT oa.group_id, ifnull(ov.shared, 0) FROM edge e
 		  JOIN artifact oa ON oa.pk = e.object_pk LEFT JOIN version ov ON ov.pk = e.object_version_pk
-		WHERE e.removed_at IS NULL AND (e.subject_version_pk = ? OR (e.subject_version_pk IS NULL AND e.subject_pk = ?))
-		UNION ALL
-		SELECT sa.group_id, ifnull(sv.shared, 0) FROM edge e
-		  JOIN artifact sa ON sa.pk = e.subject_pk LEFT JOIN version sv ON sv.pk = e.subject_version_pk
-		WHERE e.removed_at IS NULL AND (e.object_version_pk = ? OR (e.object_version_pk IS NULL AND e.object_pk = ?))
-		  AND ifnull(sv.state, '') <> 'promoted'`,
-		r.pk, r.artifactPK, r.pk, r.artifactPK)
+		WHERE e.removed_at IS NULL AND (e.subject_version_pk = ? OR (e.subject_version_pk IS NULL AND e.subject_pk = ?))`,
+		r.pk, r.artifactPK)
 	if err != nil {
 		return 0, err
 	}
@@ -542,6 +539,9 @@ func (v *viewer) related(r *row) (int, error) {
 		ends = append(ends, e)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
 	n := 0
 	for _, e := range ends {
 		ok, err := v.sees(e.group, e.shared)
@@ -552,5 +552,23 @@ func (v *viewer) related(r *row) (int, error) {
 			n++
 		}
 	}
-	return n, rows.Err()
+	ins, err := v.incoming(r)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range ins {
+		var s *row
+		if e.otherVersion.Valid {
+			s, err = v.rowByPK(e.otherVersion.Int64)
+		} else {
+			s, err = v.newestVisible(e.other.Int64)
+		}
+		if err != nil {
+			return 0, err
+		}
+		if s != nil && s.state != "promoted" && s.pk != r.pk {
+			n++
+		}
+	}
+	return n, nil
 }

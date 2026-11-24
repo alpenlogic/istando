@@ -35,10 +35,17 @@ type Resolution struct {
 // Resolve computes the closure of an entry over derived dependency edges
 // (never manual ones), with exact versions (SPEC section 5). A floating
 // reference resolves to the newest usable release in its major and is
-// reported with the version it resolved to. Two paths that need different
-// versions of one artifact are a conflict, reported with both paths. A
-// reference to something missing, invisible, purged or (unless allowed)
-// yanked fails the resolution.
+// reported with the version it resolved to. A reference to something
+// missing, invisible, purged or (unless allowed) yanked fails the
+// resolution.
+//
+// One artifact gets one version. A floating reference is satisfied by a
+// usable release of that artifact already chosen in its major, and a
+// version pinned elsewhere in the closure is preferred over the newest
+// release when it is in the floating major, so adding a release never
+// breaks an entry that didn't change. A conflict is two pins that
+// differ, or a pin outside a floating reference's major; it names both
+// paths.
 func (s *Service) Resolve(ctx context.Context, p *Principal, coord string, opt ResolveOptions) (*Resolution, error) {
 	db := s.st.DB
 	v := newViewer(ctx, db, p)
@@ -59,13 +66,52 @@ func (s *Service) Resolve(ctx context.Context, p *Principal, coord string, opt R
 	if root.status == "purged" || (root.state == "release" && !root.releasedAt.Valid) {
 		return nil, notFound(coord)
 	}
+	prefer := map[int64]*row{}
+	for {
+		res, repick, err := resolveOnce(ctx, v, root, opt, prefer)
+		if repick == nil || err != nil {
+			return res, err
+		}
+		if prefer[repick.artifactPK] != nil {
+			return nil, &Error{Code: CodeConflict, Msg: "resolution does not settle on " + repick.group + ":" + repick.art}
+		}
+		prefer[repick.artifactPK] = repick // start again, preferring the pinned version
+	}
+}
+
+// choice is the version picked for an artifact, and how.
+type choice struct {
+	r     *row
+	via   []string
+	float string // the floating reference that picked it, if any
+}
+
+// usable is a finished release that floating resolution may pick.
+func usable(r *row) bool {
+	return r.released() && (r.status == "active" || r.status == "deprecated")
+}
+
+// satisfies reports whether release r meets floating reference coord
+// (g:a:N.x: in major N; g:a: any major).
+func satisfies(coord string, r *row) bool {
+	_, _, vs, _ := splitCoord(coord)
+	if major, ok := strings.CutSuffix(vs, ".x"); ok {
+		return usable(r) && major == fmt.Sprint(r.v.Major)
+	}
+	return usable(r)
+}
+
+// resolveOnce walks the closure once. It returns a row to prefer and
+// start again when a pinned reference meets a floating choice it could
+// have satisfied.
+func resolveOnce(ctx context.Context, v *viewer, root *row, opt ResolveOptions, prefer map[int64]*row) (*Resolution, *row, error) {
 	res := &Resolution{Root: root.coord()}
+	chosen := map[int64]choice{root.artifactPK: {r: root}}
+	res.Entries = append(res.Entries, Resolved{Coord: root.coord(), Kind: root.kind, Status: root.status})
 	type node struct {
 		r   *row
 		via []string
 	}
-	chosen := map[int64]node{root.artifactPK: {root, nil}}
-	res.Entries = append(res.Entries, Resolved{Coord: root.coord(), Kind: root.kind, Status: root.status})
 	queue := []node{{root, nil}}
 	for len(queue) > 0 {
 		n := queue[0]
@@ -75,77 +121,100 @@ func (s *Service) Resolve(ctx context.Context, p *Principal, coord string, opt R
 			FROM edge e JOIN artifact rel ON rel.pk = e.relation_pk
 			WHERE e.subject_version_pk = ? AND e.origin = 'derived' ORDER BY e.pk`, n.r.pk)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		via := append(append([]string{}, n.via...), n.r.coord())
 		for _, e := range edges {
 			where := fmt.Sprintf("%s (%s of %s)", e.objectCoord, e.field, n.r.coord())
-			var t *row
 			floating := !pinned(e.objectCoord)
+			var t *row
 			if floating {
-				target, ok, err := (&reg{q: db, p: p}).Resolve(ctx, e.objectCoord)
-				if err != nil {
-					return nil, err
+				if e.other.Valid {
+					if have, ok := chosen[e.other.Int64]; ok {
+						if satisfies(e.objectCoord, have.r) {
+							continue // the version already chosen will do
+						}
+						return nil, nil, conflict(have, via, e.objectCoord)
+					}
+					if pr := prefer[e.other.Int64]; pr != nil && satisfies(e.objectCoord, pr) {
+						t = pr
+					}
 				}
-				if !ok {
-					return nil, invalid("no usable release for "+where, nil)
-				}
-				pk, err := versionPK(ctx, db, target.Coord)
-				if err != nil {
-					return nil, err
-				}
-				if t, err = v.rowByPK(pk); err != nil {
-					return nil, err
-				}
-				if skipped, err := newerYanked(ctx, db, t); err != nil {
-					return nil, err
-				} else if skipped != "" {
-					res.Warnings = append(res.Warnings, fmt.Sprintf("%s resolved to %s: %s is yanked", where, t.coord(), skipped))
+				if t == nil {
+					if t, err = v.target(e.objectCoord, e.other.Int64); err != nil {
+						return nil, nil, err
+					}
+					if t == nil || !t.released() {
+						return nil, nil, invalid("no usable release for "+where, nil)
+					}
+					if skipped, err := newerYanked(ctx, v.q, t); err != nil {
+						return nil, nil, err
+					} else if skipped != "" {
+						res.Warnings = append(res.Warnings, fmt.Sprintf("%s resolved to %s: %s is yanked", where, t.coord(), skipped))
+					}
 				}
 			} else if e.otherVersion.Valid {
 				if t, err = v.rowByPK(e.otherVersion.Int64); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			if t == nil {
-				return nil, invalid(where+" does not exist", nil)
-			}
-			switch t.status {
-			case "purged":
-				by, err := v.name(t.purgedBy.Int64)
-				if err != nil {
-					return nil, err
-				}
-				return nil, invalid(fmt.Sprintf("%s was purged on %s by %s: %s", where, t.purgedAt.String, by, t.statusReason.String), nil)
-			case "yanked":
-				if !opt.AllowYanked {
-					return nil, invalid(where+" is yanked; resolve with allowYanked to use it anyway", nil)
-				}
-				res.Warnings = append(res.Warnings, where+" is yanked")
-			case "deprecated":
-				msg := where + " is deprecated: " + t.statusReason.String
-				if t.replacedBy.Valid {
-					msg += "; use " + t.replacedBy.String
-				}
-				res.Warnings = append(res.Warnings, msg)
+				return nil, nil, invalid(where+" does not exist", nil)
 			}
 			if have, ok := chosen[t.artifactPK]; ok {
-				if have.r.pk != t.pk {
-					return nil, &Error{Code: CodeConflict, Msg: fmt.Sprintf("version conflict on %s:%s: %s needs %s, %s needs %s",
-						t.group, t.art, path(have.via, have.r), have.r.v, path(via, t), t.v)}
+				switch {
+				case have.r.pk == t.pk:
+					continue
+				case have.float != "" && satisfies(have.float, t):
+					return nil, t, nil // a pin the floating choice could have used
 				}
-				continue
+				return nil, nil, conflict(have, via, t.coord())
 			}
-			chosen[t.artifactPK] = node{t, via}
+			if err := statusCheck(v, t, where, opt, res); err != nil {
+				return nil, nil, err
+			}
+			c := choice{r: t, via: via}
 			rv := Resolved{Coord: t.coord(), Kind: t.kind, Status: t.status, Via: via, Field: e.field}
 			if floating {
-				rv.Written = e.objectCoord
+				c.float, rv.Written = e.objectCoord, e.objectCoord
 			}
+			chosen[t.artifactPK] = c
 			res.Entries = append(res.Entries, rv)
 			queue = append(queue, node{t, via})
 		}
 	}
-	return res, nil
+	return res, nil, nil
+}
+
+// statusCheck fails or warns on a dependency's status.
+func statusCheck(v *viewer, t *row, where string, opt ResolveOptions, res *Resolution) error {
+	switch t.status {
+	case "purged":
+		by, err := v.name(t.purgedBy.Int64)
+		if err != nil {
+			return err
+		}
+		return invalid(fmt.Sprintf("%s was purged on %s by %s: %s", where, t.purgedAt.String, by, t.statusReason.String), nil)
+	case "yanked":
+		if !opt.AllowYanked {
+			return invalid(where+" is yanked; resolve with allowYanked to use it anyway", nil)
+		}
+		res.Warnings = append(res.Warnings, where+" is yanked")
+	case "deprecated":
+		msg := where + " is deprecated: " + t.statusReason.String
+		if t.replacedBy.Valid {
+			msg += "; use " + t.replacedBy.String
+		}
+		res.Warnings = append(res.Warnings, msg)
+	}
+	return nil
+}
+
+// conflict reports two paths that need different versions of one
+// artifact.
+func conflict(have choice, via []string, want string) error {
+	return &Error{Code: CodeConflict, Msg: fmt.Sprintf("version conflict on %s:%s: %s needs %s, %s needs %s",
+		have.r.group, have.r.art, path(have.via, have.r), have.r.v, strings.Join(via, " -> "), want)}
 }
 
 func path(via []string, end *row) string {
