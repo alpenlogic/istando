@@ -3,6 +3,7 @@ package validate
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"istando.dev/internal/jschema"
@@ -153,6 +154,31 @@ type Relation struct {
 	SubjectKinds []string
 	ObjectKinds  []string
 	AllowCycles  bool
+}
+
+// ParseRelation reads a relation definition from a relation entry's
+// artifactId and metadata.
+func ParseRelation(name string, md map[string]any) *Relation {
+	r := &Relation{Name: name, SubjectKinds: stringList(md["subjectKinds"]), ObjectKinds: stringList(md["objectKinds"])}
+	r.Scope, _ = md["scope"].(string)
+	r.AllowCycles, _ = md["allowCycles"].(bool)
+	return r
+}
+
+// FieldText returns the text at a searchable field path of the metadata
+// ("a.b", "a[]", "a[].b"), in document order. A list of strings at the
+// end of the path contributes each string.
+func FieldText(md map[string]any, path string) []string {
+	var out []string
+	for _, rv := range refValues(nonNil(md), strings.TrimSuffix(path, "[]")+"[]") {
+		out = append(out, rv.value)
+	}
+	if len(out) == 0 {
+		for _, rv := range refValues(nonNil(md), path) {
+			out = append(out, rv.value)
+		}
+	}
+	return out
 }
 
 // Registry is what validation reads from the store. Every lookup is

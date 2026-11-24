@@ -127,14 +127,7 @@ func newFixture(t *testing.T) *fixture {
 		reg.kinds[e.ArtifactID] = e.GroupID
 	}
 	for _, e := range s.Relations {
-		reg.relations[e.ArtifactID] = &Relation{
-			Name: e.ArtifactID, Scope: fmt.Sprint(e.Metadata["scope"]),
-			SubjectKinds: stringList(e.Metadata["subjectKinds"]),
-			ObjectKinds:  stringList(e.Metadata["objectKinds"]),
-		}
-		if b, _ := e.Metadata["allowCycles"].(bool); b {
-			reg.relations[e.ArtifactID].AllowCycles = true
-		}
+		reg.relations[e.ArtifactID] = ParseRelation(e.ArtifactID, e.Metadata)
 	}
 	f.v = New(s.Envelope, reg, seed.ReservedKinds)
 

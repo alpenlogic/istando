@@ -26,5 +26,5 @@ maxBodyBytes: 131072
 promotion:
   minRole: generator
   agentsMayPromote: false
-# Writes are accepted only from generators; registry.update_snapshot by a
+# Writes are accepted only from generators; istando.update_snapshot by a
 # person or agent is refused for this kind.

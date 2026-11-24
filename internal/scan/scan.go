@@ -42,6 +42,13 @@ func (h Hit) SpanMAC(k *mac.Keyring) (sum, keyID string) {
 	return k.Sum([]byte(h.span))
 }
 
+// MatchesMAC reports whether the flagged span has MAC sum under key keyID,
+// the form an allow marker stores. A marker whose key has left the keyring
+// never matches (proposal 005).
+func (h Hit) MatchesMAC(k *mac.Keyring, keyID, sum string) bool {
+	return k.Verify(keyID, sum, []byte(h.span))
+}
+
 var ruleText = map[string]string{
 	"secret.prefix":     "looks like an API key or token",
 	"secret.pem":        "a PEM private key block",

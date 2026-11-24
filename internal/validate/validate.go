@@ -148,6 +148,14 @@ func New(envelope any, reg Registry, builtins []string) *Validator {
 	return &Validator{jc: jschema.New(envelope), reg: reg, builtins: b}
 }
 
+// With returns a validator that shares v's compiled schemas but looks
+// references up in reg, so one Validator serves many writes.
+func (v *Validator) With(reg Registry) *Validator {
+	c := *v
+	c.reg = reg
+	return &c
+}
+
 // Validate runs layers 1-3. An error return means the registry could not
 // be read; findings are in the Result.
 func (v *Validator) Validate(ctx context.Context, e *Entry, k *Kind, m Mode) (*Result, error) {
