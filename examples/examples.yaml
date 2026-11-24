@@ -1,10 +1,15 @@
-# Example entries for review (not seeded). All should validate.
+# Example entries (not seeded). Each document is one SNAPSHOT as an author
+# writes it: the envelope fields (groupId, artifactId, version, kind,
+# summary, tags, related, contentType), the body under `body`, and the
+# kind's metadata fields beside them. TestExamples writes every one, so
+# they stay valid. References to entries not written here are warnings,
+# as they would be for any SNAPSHOT.
 ---
 groupId: models
 artifactId: gpt-oss-120b
 version: 1.0.0-SNAPSHOT
 kind: registry.kind:model
-summary: OpenAI's open-weight 120B model, run locally by Ollama on the M3 Max.
+summary: OpenAI's open-weight 120B model, run locally by Ollama.
 tags: [local, default]
 name: gpt-oss:120b
 engine: ollama
@@ -32,7 +37,7 @@ kind: registry.kind:service
 summary: MCP service for stock quotes, wrapping the quote provider.
 tags: [source:yfinance]
 name: quotes
-transport: { type: http, uri: "http://192.168.64.1:8301/mcp" }
+transport: { type: http, uri: "https://quotes.example.com:8443/mcp" }
 runsOn: host
 auth: { type: bearer, secretRef: "secret://finance/quotes-mcp" }
 tools:
@@ -66,14 +71,19 @@ description: Checks watch-list tickers against price and volume rules and writes
 modelRef: models:gpt-oss-120b:1.0.0
 tools: ["finance:quotes-service:1.x#get_quotes"]
 limits: { maxTurns: 10, timeout: 5m }
+body: |
+  You watch a list of tickers. For each one, fetch the latest quote with
+  get_quotes and compare it with the price and volume rules you are given.
+  Write one alert per rule that fires, naming the ticker, the rule and the
+  value that tripped it. Never trade or place orders.
 ---
 groupId: finance
 artifactId: quotes-mcp-src
-version: 1.0.0
+version: 1.0.0-SNAPSHOT
 kind: registry.kind:git
 summary: Go source of the quotes MCP service.
 tags: [lang:go]
-uri: https://github.com/example/lori-services.git
+uri: https://github.com/example/services.git
 commit: 3f9c2a1e0b7d4c5a6e8f9012ab34cd56ef7890ab
 path: quotes
 language: go

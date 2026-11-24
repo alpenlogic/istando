@@ -8,8 +8,7 @@ on first start. Everything is `1.0.0-SNAPSHOT` until reviewed and promoted.
 - `registry.kind/*.yaml`: one `kind` entry per reserved kind. Each holds:
   - `contentType`: what the entry's body is;
   - `metadataSchema`: JSON Schema for the kind-specific fields beside the
-    envelope. Istando stores them separately from the body (DESIGN section
-    6); in Markdown kinds they may be written and read as frontmatter;
+    envelope. Istando stores them separately from the body; in Markdown kinds they may be written and read as frontmatter;
   - `contentSchema`: JSON Schema for the body, for structured kinds;
   - `indexed`: metadata fields exposed to search filters;
   - `refFields`: metadata fields that reference other entries, the
@@ -40,6 +39,7 @@ These are the built-in kinds: they ship with Istando and live in
 kind names are unique across both groups, and anywhere a kind is named,
 its short name (`skill`) works as well as its coordinate.
 
-What each kind requires, and the cross-entry rules (A2–A3, S1–S2, D1–D2, G1,
-…), are in `docs/DESIGN.md` section 7. Valid sample entries are in
-`../examples/examples.yaml`.
+What each kind requires is in its `metadataSchema` here; the rules that
+look across entries (an agent has exactly one system prompt, services use
+https, git URIs carry no credentials, and so on) live in
+`internal/validate`. Valid sample entries are in `../examples/examples.yaml`.
