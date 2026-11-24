@@ -114,6 +114,27 @@ func (v *Validator) references(ctx context.Context, e *Entry, k *Kind, m Mode, r
 	return nil
 }
 
+// Relate checks one manual edge added on its own (istando.relate): the
+// target exists as the writer sees it, and the edge obeys rule R4. The
+// result's single edge carries the target.
+func (v *Validator) Relate(ctx context.Context, e *Entry, rel Related) (*Result, error) {
+	r := &Result{}
+	t, ok, err := v.reg.Resolve(ctx, rel.Ref)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		r.add(Issue{Layer: "3", Rule: "R1", Path: "ref", Msg: rel.Ref + " does not exist"})
+		return r, nil
+	}
+	edge := Edge{Relation: rel.Relation, ObjectCoord: rel.Ref, Target: t}
+	if err := v.edgeRules(ctx, e, edge, "relation", r); err != nil {
+		return nil, err
+	}
+	r.Edges = append(r.Edges, edge)
+	return r, nil
+}
+
 // edgeRules is R4: the relation exists, and the edge obeys its subject
 // and object kinds and its cycle rule.
 func (v *Validator) edgeRules(ctx context.Context, e *Entry, edge Edge, path string, r *Result) error {

@@ -562,7 +562,7 @@ func (s *Service) agentSupersedes(ctx context.Context, tx *sql.Tx, p *Principal,
 		return err
 	}
 	if exec {
-		return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("an agent can't add a supersedes edge onto %s (a %s): it steers agents, so it follows that kind's promotion rule", coord, kind)}
+		return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("an agent can't add or remove a supersedes edge onto %s (a %s): it steers agents, so it follows that kind's promotion rule", coord, kind)}
 	}
 	return nil
 }
