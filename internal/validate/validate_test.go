@@ -1,8 +1,10 @@
 package validate
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"testing"
@@ -252,6 +254,12 @@ func TestValidate(t *testing.T) {
 		{"release refs a snapshot", entry("json", "1.0.0", "application/json", `{}`,
 			map[string]any{"schemaRef": "finance:quote-record:1.1.0-SNAPSHOT"}), Promote, "R2@metadata.schemaRef"},
 
+		{"promoting a SNAPSHOT that refs a SNAPSHOT", entry("json", "1.0.0-SNAPSHOT", "application/json", `{}`,
+			map[string]any{"schemaRef": "finance:quote-record:1.1.0-SNAPSHOT"}), Promote, "R2@metadata.schemaRef"},
+		{"promoting a SNAPSHOT with a missing ref", entry("json", "1.0.0-SNAPSHOT", "application/json", `{}`,
+			map[string]any{"schemaRef": "finance:nope:1.0.0"}), Promote, "R1@metadata.schemaRef"},
+		{"promoting a SNAPSHOT schema with a missing reg ref", entry("schema", "1.0.0-SNAPSHOT", "application/json", `{"$ref":"reg:finance:later:1.0.0"}`, nil), Promote, "schema.ref-missing@body"},
+
 		// Schema kind.
 		{"schema ok with reg ref", entry("schema", "1.0.0-SNAPSHOT", "application/json", `{"$ref":"reg:finance:quote-record:1.0.0"}`, nil), Write, ""},
 		{"schema remote ref", entry("schema", "1.0.0-SNAPSHOT", "application/json", `{"$ref":"https://example.com/s.json"}`, nil), Write, "schema.ref@body.$ref"},
@@ -269,6 +277,8 @@ func TestValidate(t *testing.T) {
 		{"csv row fails schema", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "price\n1\n",
 			map[string]any{"rowSchemaRef": "finance:quote-record:1.0.0"}), Write, "csv.row-schema@body[1]"},
 		{"csv formula is a warning", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "a,b\n=SUM(A1),-5\n", nil), Write, "!csv.formula@body[1].a"},
+		{"csv formula after a minus sign", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "a\n-1+cmd|' /C calc'!A0\n", nil), Write, "!csv.formula@body[1].a"},
+		{"csv negative numbers and a dash", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "a,b,c\n-5,-0.5e3,-\n", nil), Write, ""},
 		{"csv card number in a cell", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "name,card\nx,\"4111 1111 1111 1111\"\n", nil), Write, "R3@body R3@body[1].card"},
 
 		// R3 elsewhere.
@@ -299,6 +309,8 @@ func TestValidate(t *testing.T) {
 
 		// Git.
 		{"git release with branch", entry("git", "1.0.0", "text/markdown", "x",
+			yamlMap(t, "uri: https://github.com/example/repo.git\ncommit: main\nlanguage: go\n")), Promote, "G1@metadata.commit"},
+		{"promoting a git SNAPSHOT that names a branch", entry("git", "1.0.0-SNAPSHOT", "text/markdown", "x",
 			yamlMap(t, "uri: https://github.com/example/repo.git\ncommit: main\nlanguage: go\n")), Promote, "G1@metadata.commit"},
 		{"git dotdot path", entry("git", "1.0.0-SNAPSHOT", "text/markdown", "x",
 			yamlMap(t, "uri: https://github.com/example/repo.git\ncommit: main\npath: a/../b\nlanguage: go\n")), Write, "G1@metadata.path"},
@@ -425,5 +437,40 @@ func TestSeedEntriesValidate(t *testing.T) {
 		if !r.OK(Write) || len(r.Issues) > 0 {
 			t.Errorf("%s: %s", e.Coord(), summary(r))
 		}
+	}
+}
+
+// Neither %#v nor slog on a Result prints a flagged span.
+func TestResultNeverPrintsSpans(t *testing.T) {
+	f := newFixture(t)
+	key := "AKIA" + "IOSFODNN7EXAMPLE"
+	r := f.run(t, entry("text", "1.0.0-SNAPSHOT", "text/plain", "key "+key, nil), Write)
+	if len(r.Hits) != 1 {
+		t.Fatalf("hits %v", r.Hits)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("validate", "result", r, "hits", r.Hits)
+	out := fmt.Sprintf("%v %+v %#v", r, r, r) + buf.String()
+	if strings.Contains(out, "IOSFODNN") {
+		t.Fatalf("span leaked:\n%s", out)
+	}
+}
+
+// Metadata from ParseJSON carries json.Number, which R7's canonical JSON
+// accepts.
+func TestJSONNumberMetadata(t *testing.T) {
+	f := newFixture(t)
+	md, err := syntax.ParseJSON([]byte(`{"language":"en-GB"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := f.run(t, entry("text", "1.0.0-SNAPSHOT", "text/plain", "x", md.(map[string]any)), Write)
+	if s := summary(r); s != "" {
+		t.Fatalf("issues %s", s)
+	}
+	md2, _ := syntax.ParseJSON([]byte(`{"description":"Watches tickers and writes alerts for review.","modelRef":"models:local:1.0.0","tools":[],"limits":{"maxTurns":10,"timeout":"5m"}}`))
+	r = f.run(t, entry("agent", "1.0.0-SNAPSHOT", "text/markdown", "prompt", md2.(map[string]any)), Write)
+	if s := summary(r); s != "" {
+		t.Fatalf("issues %s", s)
 	}
 }

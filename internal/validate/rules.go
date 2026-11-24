@@ -30,7 +30,7 @@ func (v *Validator) rules(ctx context.Context, e *Entry, k *Kind, body any, m Mo
 	case "registry.kind:dataset":
 		return v.ruleD2(ctx, e, md, r)
 	case "registry.kind:git":
-		ruleG1(e, md, r)
+		ruleG1(e, md, releasing(e, m), r)
 	case "registry.kind:prompt":
 		ruleP1(e, md, r)
 	case "registry.kind:workflow":
@@ -169,7 +169,7 @@ var (
 
 // ruleG1: a git uri carries no credentials, query or fragment; path is
 // relative without ".."; a release pins a full commit SHA.
-func ruleG1(e *Entry, md map[string]any, r *Result) {
+func ruleG1(e *Entry, md map[string]any, release bool, r *Result) {
 	if uri, ok := md["uri"].(string); ok {
 		if msg := gitURIProblem(uri); msg != "" {
 			r.add(Issue{Layer: "3", Rule: "G1", Path: "metadata.uri", Msg: msg})
@@ -186,7 +186,7 @@ func ruleG1(e *Entry, md map[string]any, r *Result) {
 			r.add(Issue{Layer: "3", Rule: "G1", Path: "metadata.path", Msg: "path is relative to the repository root"})
 		}
 	}
-	if c, ok := md["commit"].(string); ok && !e.Version.Snapshot && !fullSHA.MatchString(c) {
+	if c, ok := md["commit"].(string); ok && release && !fullSHA.MatchString(c) {
 		r.add(Issue{Layer: "3", Rule: "G1", Path: "metadata.commit", Msg: "a release pins commit to a full SHA (40 or 64 hex); a SNAPSHOT may name a branch"})
 	}
 }

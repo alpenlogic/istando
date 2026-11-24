@@ -244,6 +244,9 @@ func (p *jsonParser) escape(path string) (rune, error) {
 			return 0, p.fail("json.surrogate", path, "lone surrogate in string")
 		case utf16.IsSurrogate(r1):
 			return 0, p.fail("json.surrogate", path, "lone surrogate in string")
+		case r1 == 0:
+			// "No NUL" holds for values, not only for raw bytes.
+			return 0, p.fail("text.nul", path, "NUL character not allowed")
 		}
 		return r1, nil
 	}

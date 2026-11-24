@@ -95,6 +95,11 @@ func checkNode(n *yaml.Node, path string, depth int) error {
 	if n.Anchor != "" || n.Kind == yaml.AliasNode {
 		return &Error{Rule: "yaml.anchor", Path: path, Line: n.Line, Msg: "anchors and aliases are not allowed"}
 	}
+	if n.Kind == yaml.ScalarNode && strings.IndexByte(n.Value, 0) >= 0 {
+		// An escape such as "\0" or "\x00" decodes to NUL after
+		// CheckText has passed the raw bytes.
+		return &Error{Rule: "text.nul", Path: path, Line: n.Line, Msg: "NUL character not allowed"}
+	}
 	if n.Kind == yaml.ScalarNode && n.Tag == "!!timestamp" {
 		// Keep dates as written: they are compared and hashed as text.
 		// (A date used as a mapping key is rejected before this, as a

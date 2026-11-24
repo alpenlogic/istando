@@ -82,6 +82,14 @@ func TestCompile(t *testing.T) {
 		{"backreference", `{"pattern":"(a)\\1"}`, "schema.regex"},
 		{"meta-schema: bad type", `{"type":"strin"}`, "schema.meta"},
 		{"meta-schema: minLength negative", `{"minLength":-1}`, "schema.meta"},
+		{"property named default is a schema", `{"properties":{"default":{"$ref":"reg:finance:quote-record:1.x"}}}`, "schema.ref"},
+		{"property named enum is a schema", `{"properties":{"enum":{"$ref":"https://x/y"}}}`, "schema.ref"},
+		{"$defs entry named const", `{"$defs":{"const":{"$ref":"finance:quote-record:1.0.0"}}}`, "schema.ref"},
+		{"default keyword stays data", `{"default":{"$ref":"https://x"}}`, ""},
+		{"$id shadowing a registry schema", `{"$defs":{"x":{"$id":"reg:finance:quote-record:1.0.0","type":"integer"}},"$ref":"reg:finance:quote-record:1.0.0"}`, "schema.id"},
+		{"$id shadowing the envelope", `{"$id":"registry:envelope:1.0.0"}`, "schema.id"},
+		{"nested $schema of another draft", `{"$defs":{"x":{"$schema":"http://json-schema.org/draft-07/schema#"}}}`, "schema.draft"},
+		{"nested $schema of 2020-12", `{"$defs":{"x":{"$schema":"https://json-schema.org/draft/2020-12/schema"}}}`, ""},
 	}
 	c := New(envelopeDoc(t))
 	for _, tt := range tests {
@@ -91,6 +99,30 @@ func TestCompile(t *testing.T) {
 				t.Fatalf("rule %q (%v), want %q", got, err, tt.rule)
 			}
 		})
+	}
+}
+
+// A $dynamicRef resolves across into a registry schema's $dynamicAnchor
+// only through the reg: lookup.
+func TestDynamicRefIntoRegistry(t *testing.T) {
+	look := func(coord string) (any, error) {
+		if coord == "finance:tree:1.0.0" {
+			return parse(t, `{"$dynamicAnchor":"node","type":"object","properties":{"kids":{"type":"array","items":{"$dynamicRef":"#node"}}}}`), nil
+		}
+		return nil, ErrNotFound
+	}
+	s, err := New(nil).Compile(parse(t, `{"$ref":"reg:finance:tree:1.0.0"}`), Options{Lookup: look})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Validate(parse(t, `{"kids":[{"kids":[]}]}`)); err != nil {
+		t.Fatalf("valid tree rejected: %v", err)
+	}
+	if err := s.Validate(parse(t, `{"kids":[{"kids":5}]}`)); err == nil {
+		t.Fatal("invalid tree accepted")
+	}
+	if _, err := New(nil).Compile(parse(t, `{"$dynamicRef":"reg:finance:tree:1.x#node"}`), Options{Lookup: look}); rule(err) != "schema.ref" {
+		t.Fatalf("floating dynamicRef: %v", err)
 	}
 }
 
@@ -142,7 +174,7 @@ func TestValidateFormatsAndPaths(t *testing.T) {
 }
 
 func TestEnvelopeValidates(t *testing.T) {
-	s, err := New(envelopeDoc(t)).Compile(envelopeDoc(t), Options{KindDefinition: true})
+	s, err := New(envelopeDoc(t)).Envelope()
 	if err != nil {
 		t.Fatal(err)
 	}

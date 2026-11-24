@@ -55,6 +55,8 @@ func TestParseJSON(t *testing.T) {
 		{"too deep", deep, "json.depth"},
 		{"byte-order mark", "\xef\xbb\xbf{}", "text.bom"},
 		{"scalar root", `42`, ""},
+		{"escaped NUL", `{"a":"x\u0000y"}`, "text.nul"},
+		{"escaped NUL in a key", `{"\u0000":1}`, "text.nul"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

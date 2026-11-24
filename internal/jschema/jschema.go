@@ -91,7 +91,9 @@ func New(envelope any) *Compiler { return &Compiler{envelope: envelope} }
 // Envelope returns the compiled envelope schema (layer 1).
 func (cc *Compiler) Envelope() (*Schema, error) {
 	cc.once.Do(func() {
-		cc.env, cc.envErr = cc.Compile(cc.envelope, Options{KindDefinition: true})
+		// The seed's envelope is trusted and carries the reserved $id,
+		// so it skips CheckRefs.
+		cc.env, cc.envErr = cc.compile(cc.envelope, "", Options{KindDefinition: true})
 	})
 	return cc.env, cc.envErr
 }
@@ -161,37 +163,54 @@ func (s *Schema) Validate(v any) error {
 }
 
 // CheckRefs checks every $ref and $dynamicRef in a document: local,
-// reg:<exact coordinate>, or (kind definitions only) the envelope.
+// reg:<exact coordinate>, or (kind definitions only) the envelope. It also
+// rejects a $id that would shadow a registry schema or the envelope, and
+// a nested $schema naming another dialect.
 func CheckRefs(doc any, opt Options) error { return checkRefs(doc, "", opt) }
+
+// dataKeywords hold instance data, not schemas, when they are keywords.
+var dataKeywords = map[string]bool{"enum": true, "const": true, "examples": true, "default": true}
+
+// nameMaps are keywords whose object keys are names, each mapping to a
+// schema; a key there called "default" or "enum" is a name, not data.
+var nameMaps = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "definitions": true, "dependentSchemas": true}
 
 func checkRefs(v any, path string, opt Options) error {
 	switch t := v.(type) {
 	case map[string]any:
-		keys := make([]string, 0, len(t))
-		for k := range t {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
+		for _, k := range sortedKeys(t) {
 			p := k
 			if path != "" {
 				p = path + "." + k
 			}
-			if k == "$ref" || k == "$dynamicRef" {
-				ref, ok := t[k].(string)
-				if !ok {
-					continue // the meta-schema reports it
+			switch {
+			case k == "$ref" || k == "$dynamicRef":
+				if ref, ok := t[k].(string); ok { // else the meta-schema reports it
+					if err := checkRef(ref, p, opt); err != nil {
+						return err
+					}
 				}
-				if err := checkRef(ref, p, opt); err != nil {
+			case k == "$id":
+				if id, ok := t[k].(string); ok && (strings.HasPrefix(id, "reg:") || strings.HasPrefix(id, "registry:")) {
+					return &Error{Rule: "schema.id", Path: p, Msg: "a $id may not claim a registry coordinate; refer to registry schemas with $ref"}
+				}
+			case k == "$schema":
+				if path != "" && t[k] != Dialect {
+					return &Error{Rule: "schema.draft", Path: p, Msg: fmt.Sprintf("only JSON Schema 2020-12 (%s) is accepted", Dialect)}
+				}
+			case dataKeywords[k]:
+				// instance data
+			case nameMaps[k]:
+				m, _ := t[k].(map[string]any)
+				for _, name := range sortedKeys(m) {
+					if err := checkRefs(m[name], p+"."+name, opt); err != nil {
+						return err
+					}
+				}
+			default:
+				if err := checkRefs(t[k], p, opt); err != nil {
 					return err
 				}
-				continue
-			}
-			if k == "enum" || k == "const" || k == "examples" || k == "default" {
-				continue // data, not schema
-			}
-			if err := checkRefs(t[k], p, opt); err != nil {
-				return err
 			}
 		}
 	case []any:
@@ -202,6 +221,15 @@ func checkRefs(v any, path string, opt Options) error {
 		}
 	}
 	return nil
+}
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func checkRef(ref, path string, opt Options) error {

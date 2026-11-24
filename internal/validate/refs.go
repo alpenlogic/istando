@@ -57,14 +57,16 @@ func artifactOf(coord string) string {
 	return parts[0] + ":" + parts[1]
 }
 
-// missing reports a reference to something that doesn't exist (or isn't
-// visible): a warning on a SNAPSHOT write, an error at promotion.
-func missing(e *Entry, m Mode) bool { return !e.Version.Snapshot || m == Promote }
+// releasing reports whether the entry is, or is becoming, a release:
+// a release write, or a promotion (which may validate the SNAPSHOT as
+// stored). Release rules (R2, G1's full SHA) and "missing is an error"
+// follow it.
+func releasing(e *Entry, m Mode) bool { return !e.Version.Snapshot || m == Promote }
 
 // references are rules R1, R2 and R4 over the kind's reference fields and
 // the envelope's related items. Derived edges go into the result.
 func (v *Validator) references(ctx context.Context, e *Entry, k *Kind, m Mode, r *Result) error {
-	release := !e.Version.Snapshot
+	release := releasing(e, m)
 	for _, rf := range k.RefFields {
 		for _, rv := range refValues(nonNil(e.Metadata), rf.Path) {
 			obj, _, _ := strings.Cut(rv.value, "#") // a toolRef names a service
@@ -76,7 +78,7 @@ func (v *Validator) references(ctx context.Context, e *Entry, k *Kind, m Mode, r
 			}
 			switch {
 			case !ok:
-				r.add(Issue{Layer: "3", Rule: "R1", Path: path, Msg: obj + " does not exist", Warning: !missing(e, m)})
+				r.add(Issue{Layer: "3", Rule: "R1", Path: path, Msg: obj + " does not exist", Warning: !release})
 			case len(rf.TargetKinds) > 0 && !contains(rf.TargetKinds, t.Kind):
 				// Not attached as the edge's target: R1 has rejected
 				// the write, and R4 would only repeat it.
@@ -101,7 +103,7 @@ func (v *Validator) references(ctx context.Context, e *Entry, k *Kind, m Mode, r
 		}
 		edge := Edge{Relation: rel.Relation, ObjectCoord: rel.Ref}
 		if !ok {
-			r.add(Issue{Layer: "3", Rule: "R1", Path: path + ".ref", Msg: rel.Ref + " does not exist", Warning: !missing(e, m)})
+			r.add(Issue{Layer: "3", Rule: "R1", Path: path + ".ref", Msg: rel.Ref + " does not exist", Warning: !release})
 		} else {
 			edge.Target = t
 		}

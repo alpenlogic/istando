@@ -56,7 +56,7 @@ func (v *Validator) content(ctx context.Context, e *Entry, k *Kind, m Mode, r *R
 		syntaxIssue(err, r)
 		return nil
 	}
-	release := !e.Version.Snapshot
+	release := releasing(e, m)
 	switch k.Coord {
 	case "registry.kind:schema":
 		v.schemaBody(ctx, body, release, m, r)
@@ -137,7 +137,7 @@ func compileIssues(err error, path string, release bool, m Mode, r *Result) {
 		return
 	}
 	for _, e := range list {
-		warn := e.Rule == "schema.ref-missing" && !release && m == Write
+		warn := e.Rule == "schema.ref-missing" && !release
 		r.add(Issue{Layer: "1b", Rule: e.Rule, Path: join(path, e.Path), Msg: e.Msg, Warning: warn})
 	}
 }
@@ -291,8 +291,8 @@ func formulaWarnings(c *syntax.CSV, r *Result) {
 			switch cell[0] {
 			case '=', '+', '@', '\t', '\r':
 			case '-':
-				if len(cell) == 1 || (cell[1] >= '0' && cell[1] <= '9') || cell[1] == '.' {
-					continue
+				if cell == "-" || cellNumber.MatchString(cell) {
+					continue // a negative number, or a lone dash
 				}
 			default:
 				continue

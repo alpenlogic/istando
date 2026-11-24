@@ -6,6 +6,7 @@ package scan
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
 	"sort"
@@ -28,6 +29,13 @@ func (h Hit) Error() string {
 	return fmt.Sprintf("scan %s at %s, character %d: %s", h.Rule, h.Path, h.Offset, ruleText[h.Rule])
 }
 
+// GoString keeps %#v (and %#v of any struct holding a Hit) from printing
+// the span.
+func (h Hit) GoString() string { return h.Error() }
+
+// LogValue keeps log/slog from printing the span.
+func (h Hit) LogValue() slog.Value { return slog.StringValue(h.Error()) }
+
 // SpanMAC returns the HMAC of the flagged span, the only form in which it
 // may be stored (scan_allow).
 func (h Hit) SpanMAC(k *mac.Keyring) (sum, keyID string) {
@@ -40,6 +48,8 @@ var ruleText = map[string]string{
 	"secret.jwt":        "looks like a JSON Web Token",
 	"secret.assignment": "a password or secret assigned in plain text",
 	"secret.entropy":    "a long random-looking string, possibly a credential",
+	"secret.hex":        "a long random-looking hex string, possibly a key",
+	"secret.url":        "a password in a URL",
 	"pan":               "looks like a payment card number",
 }
 
@@ -53,7 +63,10 @@ var (
 		`|glpat-[A-Za-z0-9_-]{20,}` +
 		`|AIza[0-9A-Za-z_-]{35}` +
 		`|(?:sk|rk)_live_[0-9A-Za-z]{16,})`)
-	pemRE        = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)
+	pemRE        = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
+	urlPassRE    = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:([^\s/@]+)@`)
+	hexRE        = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+	hexLabelRE   = regexp.MustCompile(`(?i)(sha-?(1|224|256|384|512)?|md5|digest|checksum|commit|hash|rev(ision)?)[\s:=#"'-]*$`)
 	jwtRE        = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})`)
 	assignRE     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)["']?\s*[:=]\s*("[^"\s]{4,}"|'[^'\s]{4,}'|[^\s"',;{}\[\]]{4,})`)
 	secretKeyRE  = regexp.MustCompile(`(?i)^(password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)$`)
@@ -61,7 +74,8 @@ var (
 	uuidRE       = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	secretRefRE  = regexp.MustCompile(`secret://[a-z0-9][a-z0-9/_-]*`)
 	digitsRE     = regexp.MustCompile(`[0-9]+`)
-	groupedPanRE = regexp.MustCompile(`[0-9]{4}(?:[ -][0-9]{4}){2,3}(?:[ -][0-9]{1,3})?`)
+	groupedPanRE = regexp.MustCompile(`[0-9]{4}(?:[ .-][0-9]{4}){2,3}(?:[ .-][0-9]{1,3})?`)
+	amexPanRE    = regexp.MustCompile(`[0-9]{4}[ .-][0-9]{6}[ .-][0-9]{4,5}`) // 4-6-5 and 4-6-4
 	timeFieldRE  = regexp.MustCompile(`(At|_at|_ms|Ms)$|^epoch|^Epoch`)
 )
 
@@ -74,6 +88,9 @@ var placeholders = map[string]bool{
 
 // hashFields hold MACs or digests: high entropy by design.
 var hashFields = map[string]bool{"content_mac": true, "span_mac": true, "commit": true}
+
+// digestField matches other field names that hold digests.
+var digestField = regexp.MustCompile(`(?i)(sha1|sha256|sha384|sha512|digest|checksum|integrity|hash|_mac$)`)
 
 // Text scans one string field. path is its field path; its last segment
 // decides the exemptions (hash fields, JSON Schema patterns, timestamps).
@@ -111,9 +128,24 @@ func Text(path, s string) []Hit {
 			add("secret.assignment", m[2], m[3])
 		}
 	}
-	if !hashFields[last] && last != "pattern" {
+	for _, m := range urlPassRE.FindAllStringSubmatchIndex(s, -1) {
+		if !flagged(m[2], m[3]) && !placeholder(s[m[2]:m[3]]) {
+			add("secret.url", m[2], m[3])
+		}
+	}
+	if !hashFields[last] && !digestField.MatchString(last) && last != "pattern" {
 		for _, m := range tokenRE.FindAllStringIndex(s, -1) {
-			if t := s[m[0]:m[1]]; !flagged(m[0], m[1]) && !uuidRE.MatchString(strings.ToLower(t)) && randomLooking(t) {
+			t := s[m[0]:m[1]]
+			switch {
+			case flagged(m[0], m[1]), uuidRE.MatchString(strings.ToLower(t)):
+			case hexRE.MatchString(t):
+				// Hex tops out at 4.0 bits per character, so it gets its
+				// own threshold. A digest or commit label just before it
+				// ("sha256:", "commit ") exempts it.
+				if entropy(t) >= 3.5 && !hexLabelRE.MatchString(s[max(0, m[0]-16):m[0]]) {
+					add("secret.hex", m[0], m[1])
+				}
+			case randomLooking(t):
 				add("secret.entropy", m[0], m[1])
 			}
 		}
@@ -181,9 +213,7 @@ func placeholder(v string) bool {
 // out.
 func randomLooking(t string) bool {
 	var letter, digit bool
-	counts := map[rune]int{}
 	for _, r := range t {
-		counts[r]++
 		switch {
 		case r >= '0' && r <= '9':
 			digit = true
@@ -194,16 +224,26 @@ func randomLooking(t string) bool {
 	if !letter || !digit {
 		return false
 	}
-	h, n := 0.0, float64(len(t))
+	return entropy(t) >= 4.0
+}
+
+// entropy is the Shannon entropy of t in bits per character.
+func entropy(t string) float64 {
+	counts := map[rune]int{}
+	for _, r := range t {
+		counts[r]++
+	}
+	h, n := 0.0, float64(utf8.RuneCountInString(t))
 	for _, c := range counts {
 		p := float64(c) / n
 		h -= p * math.Log2(p)
 	}
-	return h >= 4.0
+	return h
 }
 
-// pans finds card numbers: 13–19 digits, contiguous or in 4-digit groups
-// split by one consistent space or dash, that pass Luhn and start with a
+// pans finds card numbers: 13–19 digits, contiguous, in 4-digit groups or
+// the 4-6-5 (and 4-6-4) grouping, split by one consistent space, dash or
+// dot, that pass Luhn and start with a
 // card prefix (2–6). Runs inside longer digit runs are not flagged, nor
 // 13-digit values in timestamp-named fields, nor 13-digit epoch
 // milliseconds starting 17 or 18.
@@ -225,13 +265,15 @@ func pans(s string, timeField bool, add func(string, int, int)) []Hit {
 	for _, m := range digitsRE.FindAllStringIndex(s, -1) {
 		check(m[0], m[1], s[m[0]:m[1]])
 	}
-	for _, m := range groupedPanRE.FindAllStringIndex(s, -1) {
-		g := s[m[0]:m[1]]
-		sep := g[4]
-		if strings.Count(g, string(sep)) != strings.Count(g, " ")+strings.Count(g, "-") {
-			continue // mixed separators
+	for _, re := range []*regexp.Regexp{groupedPanRE, amexPanRE} {
+		for _, m := range re.FindAllStringIndex(s, -1) {
+			g := s[m[0]:m[1]]
+			sep := g[4]
+			if strings.Count(g, string(sep)) != strings.Count(g, " ")+strings.Count(g, "-")+strings.Count(g, ".") {
+				continue // mixed separators
+			}
+			check(m[0], m[1], strings.ReplaceAll(g, string(sep), ""))
 		}
-		check(m[0], m[1], strings.ReplaceAll(g, string(sep), ""))
 	}
 	return nil
 }

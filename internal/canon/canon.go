@@ -8,7 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 )
+
+// number is the JSON number grammar (RFC 8259).
+var number = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 
 // JSON returns the canonical encoding of v, a tree of maps, slices and
 // scalars as produced by the strict parsers.
@@ -29,6 +33,12 @@ func JSON(v any) ([]byte, error) {
 func check(v any, path string) error {
 	switch x := v.(type) {
 	case nil, bool, string, int, int64, uint64:
+		return nil
+	case json.Number:
+		// Kept as written (ParseJSON and typed CSV cells produce it).
+		if !number.MatchString(string(x)) {
+			return fmt.Errorf("canon: %s: %q is not a JSON number", where(path), string(x))
+		}
 		return nil
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {

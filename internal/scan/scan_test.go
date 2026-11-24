@@ -1,7 +1,10 @@
 package scan
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -17,6 +20,8 @@ var (
 	jwt      = "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0" + ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
 	pem      = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----"
 	random40 = "q8ZtR3vXk9Lm2Wp7Yb4Nc6Hd1Jf5Gs0Ae8Ui3Ko7"
+	hexKey   = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	pgp      = "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"
 )
 
 func TestText(t *testing.T) {
@@ -38,6 +43,11 @@ func TestText(t *testing.T) {
 		{"grouped with spaces", "body", "4111 1111 1111 1111", []string{"pan"}},
 		{"grouped with dashes", "body", "5500-0000-0000-0004", []string{"pan"}},
 		{"in a csv row", "body", "name,card\nx,4111111111111111\n", []string{"pan"}},
+		{"amex grouping", "body", "card 3782 822463 10005", []string{"pan"}},
+		{"dotted groups", "body", "4111.1111.1111.1111", []string{"pan"}},
+		{"connection string", "metadata.uri", "postgres://app:Tr0ub4dor3xyz@db.internal:5432/prod", []string{"secret.url"}},
+		{"pgp private key", "body", pgp, []string{"secret.pem"}},
+		{"hex key", "body", "key " + hexKey, []string{"secret.hex"}},
 
 		// False positives that must not be flagged.
 		{"task- is not sk-", "body", "ask-me-anything-for-the-team-today", nil},
@@ -60,6 +70,13 @@ func TestText(t *testing.T) {
 		{"13 digits in a timestamp field", "metadata.createdAt", "4222222222222", nil},
 		{"mixed separators", "body", "4111 1111-1111 1111", nil},
 		{"phone number", "body", "+1 555 867 5309", nil},
+		{"url with placeholder password", "metadata.uri", "postgres://app:${DB_PASS}@db/prod", nil},
+		{"url with user only", "metadata.uri", "ssh://git@github.com/x/y.git", nil},
+		{"labelled sha256", "body", "sha256:" + hexKey, nil},
+		{"commit in prose", "body", "fixed in commit 9fceb02d0ae598e95dc970b74767f19372d61af8", nil},
+		{"digest field", "metadata.checksum", random40, nil},
+		{"sha256 field", "metadata.files[0].sha256", hexKey, nil},
+		{"low-entropy hex", "body", strings.Repeat("ab", 20), nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,6 +105,21 @@ func TestHitNeverHoldsValueInText(t *testing.T) {
 		if strings.Contains(s, "IOSFODNN") {
 			t.Fatalf("value leaked: %q", s)
 		}
+	}
+}
+
+// A span never reaches text through any formatting path, including %#v of
+// a struct holding hits and log/slog.
+func TestSpanNeverFormatted(t *testing.T) {
+	hits := Text("body", awsKey)
+	holder := struct{ Hits []Hit }{hits}
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	log.Info("scan", "hit", hits[0], "hits", hits)
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("scan", "hit", hits[0])
+	out := fmt.Sprintf("%v %+v %#v %s %q %v %+v %#v", hits[0], hits[0], hits[0], hits[0], hits[0], holder, holder, holder) + buf.String()
+	if strings.Contains(out, "IOSFODNN") {
+		t.Fatalf("span leaked:\n%s", out)
 	}
 }
 

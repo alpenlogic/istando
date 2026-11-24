@@ -42,6 +42,9 @@ func TestParseYAML(t *testing.T) {
 		{"byte-order mark", "\xef\xbb\xbfa: 1\n", "text.bom"},
 		{"invalid UTF-8", "a: \xff\n", "text.utf8"},
 		{"NUL byte", "a: \x00\n", "text.nul"},
+		{"escaped NUL", "a: \"x\\0y\"\n", "text.nul"},
+		{"hex-escaped NUL", "a: \"x\\x00y\"\n", "text.nul"},
+		{"escaped NUL in a key", "\"\\0\": 1\n", "text.nul"},
 		{"too deep", "a: " + deep + "\n", "yaml.depth"},
 	}
 	for _, tt := range tests {

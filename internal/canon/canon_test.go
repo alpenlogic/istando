@@ -1,6 +1,7 @@
 package canon
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -43,5 +44,18 @@ func TestMACInput(t *testing.T) {
 	b, _ := MACInput(map[string]any{}, "s", []byte{})
 	if string(a) != string(b) {
 		t.Fatalf("nil and empty metadata differ: %q vs %q", a, b)
+	}
+}
+
+func TestJSONNumber(t *testing.T) {
+	b, err := JSON(map[string]any{"n": json.Number("12345678901234567890"), "f": json.Number("1.50")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"f":1.50,"n":12345678901234567890}` {
+		t.Fatalf("got %s", b)
+	}
+	if _, err := JSON(json.Number("0x1")); err == nil {
+		t.Fatal("bad number accepted")
 	}
 }
