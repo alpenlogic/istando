@@ -1,0 +1,133 @@
+package scan
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/alpenlogic/htg/internal/mac"
+)
+
+// Test values are assembled at run time so the repository itself holds no
+// credential-shaped strings for other scanners to flag.
+var (
+	awsKey   = "AKIA" + "IOSFODNN7EXAMPLE"
+	ghToken  = "ghp_" + strings.Repeat("a1B2c3D4e5", 4)
+	skKey    = "sk-" + "proj-" + "Zx9Qw8Er7Ty6Ui5Op4As3Df2"
+	jwt      = "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0" + ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+	pem      = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----"
+	random40 = "q8ZtR3vXk9Lm2Wp7Yb4Nc6Hd1Jf5Gs0Ae8Ui3Ko7"
+)
+
+func TestText(t *testing.T) {
+	tests := []struct {
+		name, path, in string
+		rules          []string // in order; nil = no hit
+	}{
+		// Credentials.
+		{"aws key", "body", "key " + awsKey + " here", []string{"secret.prefix"}},
+		{"github token", "body", ghToken, []string{"secret.prefix"}},
+		{"sk- key", "metadata.notes", "use " + skKey, []string{"secret.prefix"}},
+		{"pem block", "body", pem, []string{"secret.pem"}},
+		{"jwt", "body", "Authorization: Bearer " + jwt, []string{"secret.jwt"}},
+		{"password assignment", "body", "db password=hunter2x now", []string{"secret.assignment"}},
+		{"quoted api key", "body", `api_key: "Q1w2E3r4"`, []string{"secret.assignment"}},
+		{"high entropy", "body", "token " + random40, []string{"secret.entropy"}},
+		// Cards.
+		{"visa", "body", "card 4111111111111111 ok", []string{"pan"}},
+		{"grouped with spaces", "body", "4111 1111 1111 1111", []string{"pan"}},
+		{"grouped with dashes", "body", "5500-0000-0000-0004", []string{"pan"}},
+		{"in a csv row", "body", "name,card\nx,4111111111111111\n", []string{"pan"}},
+
+		// False positives that must not be flagged.
+		{"task- is not sk-", "body", "ask-me-anything-for-the-team-today", nil},
+		{"placeholder password", "body", "password: ${DB_PASSWORD}", nil},
+		{"schema password field", "body", `password: { type: string }`, nil},
+		{"secret ref", "body", "api_key: secret://lori/mail/token", nil},
+		{"redacted password", "body", "password=********", nil},
+		{"uuid", "body", "id 3f2b8c1e-9d4a-4f6b-8e2c-1a7d5b9c0e3f", nil},
+		{"long kebab name", "body", "registry-kind-definition-for-long-running-workflows", nil},
+		{"English sentence", "summary", "Defines a kind of registry entry and its rules.", nil},
+		{"git sha in commit field", "metadata.commit", "9fceb02d0ae598e95dc970b74767f19372d61af8a", nil},
+		{"mac field", "content_mac", random40, nil},
+		{"schema pattern", "body.properties.id.pattern", random40, nil},
+		{"secret ref with entropy", "metadata.credentialRef", "secret://" + strings.ToLower(random40), nil},
+		{"fails luhn", "body", "4111111111111112", nil},
+		{"wrong prefix", "body", "7111111111111114", nil},
+		{"part of a longer run", "body", "94111111111111111", nil},
+		{"too short", "body", "411111111111", nil},
+		{"epoch millis", "body", "at 1763856000000", nil},
+		{"13 digits in a timestamp field", "metadata.createdAt", "4222222222222", nil},
+		{"mixed separators", "body", "4111 1111-1111 1111", nil},
+		{"phone number", "body", "+1 555 867 5309", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hits := Text(tt.path, tt.in)
+			var got []string
+			for _, h := range hits {
+				got = append(got, h.Rule)
+			}
+			if strings.Join(got, ",") != strings.Join(tt.rules, ",") {
+				t.Fatalf("rules %v, want %v", got, tt.rules)
+			}
+		})
+	}
+}
+
+func TestHitNeverHoldsValueInText(t *testing.T) {
+	hits := Text("metadata.notes", "x "+awsKey)
+	if len(hits) != 1 {
+		t.Fatalf("hits %v", hits)
+	}
+	h := hits[0]
+	if h.Offset != 2 || h.Path != "metadata.notes" {
+		t.Fatalf("hit %+v", h)
+	}
+	for _, s := range []string{h.Error(), h.Rule, h.Path} {
+		if strings.Contains(s, "IOSFODNN") {
+			t.Fatalf("value leaked: %q", s)
+		}
+	}
+}
+
+func TestOffsetIsInCharacters(t *testing.T) {
+	hits := Text("body", "ééé 4111111111111111")
+	if len(hits) != 1 || hits[0].Offset != 4 {
+		t.Fatalf("hits %+v", hits)
+	}
+}
+
+func TestValue(t *testing.T) {
+	v := map[string]any{
+		"password": "plaintext1",
+		"nested":   map[string]any{"list": []any{"ok", "card 4111111111111111"}},
+		"cardNo":   json.Number("4111111111111111"),
+		"apiKey":   "secret://x/y",
+		"patternProperties": map[string]any{
+			random40: map[string]any{"type": "string"},
+		},
+	}
+	var got []string
+	for _, h := range Value("metadata", v) {
+		got = append(got, h.Rule+"@"+h.Path)
+	}
+	want := "pan@metadata.cardNo,pan@metadata.nested.list[1],secret.assignment@metadata.password"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("got %v\nwant %s", got, want)
+	}
+}
+
+func TestSpanMAC(t *testing.T) {
+	k, err := mac.NewKeyring("k1", []byte(strings.Repeat("k", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Text("body", awsKey)[0]
+	b := Text("other", "  "+awsKey)[0]
+	sa, id := a.SpanMAC(k)
+	sb, _ := b.SpanMAC(k)
+	if sa != sb || id != "k1" || strings.Contains(sa, "IOSFODNN") {
+		t.Fatalf("span MACs %s %s", sa, sb)
+	}
+}
