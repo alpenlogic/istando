@@ -16,3 +16,10 @@ docs/proposals/
 
 # Editor and IDE state
 .idea/
+
+# Build output and tokens (README setup writes these)
+/bin/
+/istando
+/istando-server
+/istando-mcp
+*.token
