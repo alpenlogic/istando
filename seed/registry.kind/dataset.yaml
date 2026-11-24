@@ -2,7 +2,7 @@ groupId: registry.kind
 artifactId: dataset
 version: 1.0.0-SNAPSHOT
 kind: registry.kind:kind
-summary: Documents a data collection that exists independently of HTG - location, format, record schema, access, retention. Never holds or governs the data.
+summary: Documents a data collection that exists independently of Istando - location, format, record schema, access, retention. Never holds or governs the data.
 tags: [registry:reserved]
 contentType: text/markdown        # body = what the data means, caveats
 reserved: true
@@ -22,7 +22,7 @@ metadataSchema:
       enum: [none, gzip, zstd, snappy]
       default: none
     recordSchemaRef:
-      description: Documents the record format (a schema entry). The data system enforces its own schema; HTG does not.
+      description: Documents the record format (a schema entry). The data system enforces its own schema; Istando does not.
       $ref: "registry:envelope:1.0.0#/$defs/versionRef"
     sourceRef:
       description: >-

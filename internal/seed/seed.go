@@ -21,11 +21,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/alpenlogic/htg/internal/canon"
-	"github.com/alpenlogic/htg/internal/mac"
-	"github.com/alpenlogic/htg/internal/store"
-	"github.com/alpenlogic/htg/internal/syntax"
-	"github.com/alpenlogic/htg/internal/version"
+	"istando.dev/internal/canon"
+	"istando.dev/internal/mac"
+	"istando.dev/internal/store"
+	"istando.dev/internal/syntax"
+	"istando.dev/internal/version"
 )
 
 const (
@@ -35,7 +35,7 @@ const (
 	RelationKind  = KindGroup + ":relation"
 
 	// Principal recorded as author of seed entries.
-	Principal = "htg-seed"
+	Principal = "istando-seed"
 
 	contentType = "application/yaml"
 )

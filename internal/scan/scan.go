@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/alpenlogic/htg/internal/mac"
+	"istando.dev/internal/mac"
 )
 
 // Hit is one flagged span.

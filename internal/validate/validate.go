@@ -17,11 +17,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/alpenlogic/htg/internal/canon"
-	"github.com/alpenlogic/htg/internal/jschema"
-	"github.com/alpenlogic/htg/internal/scan"
-	"github.com/alpenlogic/htg/internal/syntax"
-	"github.com/alpenlogic/htg/internal/version"
+	"istando.dev/internal/canon"
+	"istando.dev/internal/jschema"
+	"istando.dev/internal/scan"
+	"istando.dev/internal/syntax"
+	"istando.dev/internal/version"
 )
 
 // Group names (SPEC section 3).
@@ -135,7 +135,7 @@ func (r *Result) add(i Issue) { r.Issues = append(r.Issues, i) }
 type Validator struct {
 	jc       *jschema.Compiler
 	reg      Registry
-	builtins map[string]bool // kind names HTG has built-in definitions for
+	builtins map[string]bool // kind names Istando has built-in definitions for
 }
 
 // New returns a validator. envelope is the parsed seed/envelope.yaml;

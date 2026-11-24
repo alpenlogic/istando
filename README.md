@@ -1,7 +1,7 @@
-# HTG
+# Istando
 
-HTG ("how-to guide", working name) is a registry where AI agents find and
-assemble existing building blocks instead of re-inventing them: agents,
+Istando (Quenya-style, "one who knows") is a registry where AI agents
+find and assemble existing building blocks instead of re-inventing them: agents,
 skills, tasks, workflows, prompts, policies, schemas, models, services,
 datasets and pointers to code in git.
 
@@ -10,10 +10,10 @@ Entries are versioned with Maven-style coordinates
 release is immutable. Kinds and relations are entries themselves, so most
 new kinds of building block need no code changes.
 
-HTG is a well-organized guide, not a guard. It enforces only what it does
+Istando is a well-organized guide, not a guard. It enforces only what it does
 itself: what it accepts, what it stores, and what it returns to whom.
 
-An early consumer is a local-first personal assistant that uses HTG as its
+An early consumer is a local-first personal assistant that uses Istando as its
 registry of tasks, tools and models.
 
 ## Status
@@ -32,7 +32,7 @@ search, `get` and `resolve`, and the MCP server.
 
 | Path | What |
 |---|---|
-| `cmd/htg-server` | The registry service, the only process that opens the database |
+| `cmd/istando-server` | The registry service, the only process that opens the database |
 | `internal/store` | Schema and connection setup |
 | `internal/seed` | Seed loader |
 | `internal/syntax` | Strict content parsers |
@@ -52,7 +52,7 @@ go test ./...
 # rotation, keep old keys as "verify" lines so existing MACs still check.
 (umask 077; echo "current dev-1 $(openssl rand -hex 32)" > mac.key)
 
-go run ./cmd/htg-server -db htg.db -mac-key-file mac.key
+go run ./cmd/istando-server -db istando.db -mac-key-file mac.key
 curl http://127.0.0.1:8740/v1/health
 ```
 

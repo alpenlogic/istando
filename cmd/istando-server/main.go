@@ -1,4 +1,4 @@
-// Command htg-server is the HTG registry service. It is the only process
+// Command istando-server is the Istando registry service. It is the only process
 // that opens the registry's SQLite file.
 package main
 
@@ -15,21 +15,21 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/alpenlogic/htg"
-	"github.com/alpenlogic/htg/internal/mac"
-	"github.com/alpenlogic/htg/internal/seed"
-	"github.com/alpenlogic/htg/internal/store"
+	"istando.dev"
+	"istando.dev/internal/mac"
+	"istando.dev/internal/seed"
+	"istando.dev/internal/store"
 )
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "htg-server:", err)
+		fmt.Fprintln(os.Stderr, "istando-server:", err)
 		os.Exit(1)
 	}
 }
 
 func run() error {
-	dbPath := flag.String("db", "htg.db", "path to the registry database")
+	dbPath := flag.String("db", "istando.db", "path to the registry database")
 	keyFile := flag.String("mac-key-file", "", `content-MAC key file, lines "current|verify <key-id> <hex key>" (mode 600)`)
 	listen := flag.String("listen", "127.0.0.1:8740", "address to listen on (loopback or a named bridge address; never all interfaces)")
 	flag.Parse()
@@ -54,7 +54,7 @@ func run() error {
 	}
 	defer st.Close()
 
-	sd, err := seed.Parse(htg.SeedFS)
+	sd, err := seed.Parse(istando.SeedFS)
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func run() error {
 	return nil
 }
 
-// checkListen refuses wildcard addresses: htg-server listens only on
+// checkListen refuses wildcard addresses: istando-server listens only on
 // loopback and the addresses sandboxes use.
 func checkListen(addr string) error {
 	host, _, err := net.SplitHostPort(addr)

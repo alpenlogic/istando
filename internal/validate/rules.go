@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/alpenlogic/htg/internal/jschema"
+	"istando.dev/internal/jschema"
 )
 
 // rules is layer 3: references (R1, R2, R4) and the kind rules. R3 (the

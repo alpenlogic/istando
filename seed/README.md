@@ -8,7 +8,7 @@ on first start. Everything is `1.0.0-SNAPSHOT` until reviewed and promoted.
 - `registry.kind/*.yaml`: one `kind` entry per reserved kind. Each holds:
   - `contentType`: what the entry's body is;
   - `metadataSchema`: JSON Schema for the kind-specific fields beside the
-    envelope. HTG stores them separately from the body (DESIGN section
+    envelope. Istando stores them separately from the body (DESIGN section
     6); in Markdown kinds they may be written and read as frontmatter;
   - `contentSchema`: JSON Schema for the body, for structured kinds;
   - `indexed`: metadata fields exposed to search filters;
@@ -35,7 +35,7 @@ Open review questions are marked `# REVIEW:` inline.
 Kinds defined: kind, relation, agent, skill, task, workflow, schema, json,
 yaml, toml, openapi, text, csv, policy, prompt, model, service, dataset, git.
 
-These are the built-in kinds: they ship with HTG and live in
+These are the built-in kinds: they ship with Istando and live in
 `registry.kind`. An admin can add further kinds in `registry.kind.added`;
 kind names are unique across both groups, and anywhere a kind is named,
 its short name (`skill`) works as well as its coordinate.

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/alpenlogic/htg"
-	"github.com/alpenlogic/htg/internal/mac"
-	"github.com/alpenlogic/htg/internal/store"
+	"istando.dev"
+	"istando.dev/internal/mac"
+	"istando.dev/internal/store"
 )
 
 func testKeys(t *testing.T) *mac.Keyring {
@@ -24,7 +24,7 @@ func testKeys(t *testing.T) *mac.Keyring {
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "htg.db"))
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "istando.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func openStore(t *testing.T) *store.Store {
 }
 
 func TestParseEmbeddedSeed(t *testing.T) {
-	s, err := Parse(htg.SeedFS)
+	s, err := Parse(istando.SeedFS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestLoad(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
 	keys := testKeys(t)
-	s, err := Parse(htg.SeedFS)
+	s, err := Parse(istando.SeedFS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestLoadUpdatesChangedSnapshot(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
 	keys := testKeys(t)
-	s, _ := Parse(htg.SeedFS)
+	s, _ := Parse(istando.SeedFS)
 	if _, err := Load(ctx, st, keys, s); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestLoadLeavesPromotedAlone(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
 	keys := testKeys(t)
-	s, _ := Parse(htg.SeedFS)
+	s, _ := Parse(istando.SeedFS)
 	if _, err := Load(ctx, st, keys, s); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestLoadTagOnlyChange(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
 	keys := testKeys(t)
-	s, _ := Parse(htg.SeedFS)
+	s, _ := Parse(istando.SeedFS)
 	if _, err := Load(ctx, st, keys, s); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestLoadVersionBump(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
 	keys := testKeys(t)
-	s, _ := Parse(htg.SeedFS)
+	s, _ := Parse(istando.SeedFS)
 	if _, err := Load(ctx, st, keys, s); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestLoadAfterKeyRotation(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
 	old := testKeys(t)
-	s, _ := Parse(htg.SeedFS)
+	s, _ := Parse(istando.SeedFS)
 	if _, err := Load(ctx, st, old, s); err != nil {
 		t.Fatal(err)
 	}
@@ -287,15 +287,15 @@ func TestLoadAfterKeyRotation(t *testing.T) {
 func TestParseRejects(t *testing.T) {
 	base := map[string]string{}
 	for _, name := range []string{"seed/envelope.yaml"} {
-		b, _ := htg.SeedFS.ReadFile(name)
+		b, _ := istando.SeedFS.ReadFile(name)
 		base[name] = string(b)
 	}
-	entries, _ := htg.SeedFS.ReadDir("seed/registry.kind")
+	entries, _ := istando.SeedFS.ReadDir("seed/registry.kind")
 	for _, e := range entries {
-		b, _ := htg.SeedFS.ReadFile("seed/registry.kind/" + e.Name())
+		b, _ := istando.SeedFS.ReadFile("seed/registry.kind/" + e.Name())
 		base["seed/registry.kind/"+e.Name()] = string(b)
 	}
-	rel, _ := htg.SeedFS.ReadFile("seed/registry.relation/relations.yaml")
+	rel, _ := istando.SeedFS.ReadFile("seed/registry.relation/relations.yaml")
 	base["seed/registry.relation/relations.yaml"] = string(rel)
 
 	tests := []struct {

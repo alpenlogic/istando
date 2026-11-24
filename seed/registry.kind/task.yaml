@@ -31,7 +31,7 @@ metadataSchema:
       required: [schemaRef]
       properties:
         schemaRef:
-          description: Documents the shape of each result. The runner enforces its own schema; HTG documents it.
+          description: Documents the shape of each result. The runner enforces its own schema; Istando documents it.
           $ref: "registry:envelope:1.0.0#/$defs/versionRef"
         notify:
           description: Notifier channel for results that warrant attention.

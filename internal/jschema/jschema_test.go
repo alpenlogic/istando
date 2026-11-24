@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alpenlogic/htg/internal/syntax"
+	"istando.dev/internal/syntax"
 )
 
 func parse(t *testing.T, s string) any {

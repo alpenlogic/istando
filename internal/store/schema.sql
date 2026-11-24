@@ -1,4 +1,4 @@
--- HTG schema. Applied verbatim from the design; the per-connection pragmas
+-- Istando schema. Applied verbatim from the design; the per-connection pragmas
 -- (foreign_keys, secure_delete) are set by Open on every connection.
 
 -- ── Identity ───────────────────────────────────────────────────────────

@@ -27,6 +27,6 @@ promotion:
 # Strict CSV rules apply (DESIGN.md section 7, layer 1b): RFC 4180, comma
 # delimiter, a required header row of unique non-empty names, and the same
 # number of fields on every row.
-# Reminder: HTG documents data, it does not hold it. Use csv for small
+# Reminder: Istando documents data, it does not hold it. Use csv for small
 # reference tables; datasets point to data stored elsewhere. Registry
 # content is visible to agents and may reach their model providers.

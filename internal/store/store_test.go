@@ -65,7 +65,7 @@ func TestTxErrorRollsBack(t *testing.T) {
 // A database made by a build with a different schema is refused, so it
 // can't run without the current triggers.
 func TestOpenRefusesOtherSchema(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "htg.db")
+	path := filepath.Join(t.TempDir(), "istando.db")
 	s, err := Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)

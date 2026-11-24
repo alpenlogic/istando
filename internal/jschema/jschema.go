@@ -19,7 +19,7 @@ import (
 	"golang.org/x/text/message"
 )
 
-// Dialect is the only JSON Schema dialect HTG accepts.
+// Dialect is the only JSON Schema dialect Istando accepts.
 const Dialect = "https://json-schema.org/draft/2020-12/schema"
 
 // EnvelopeID is the envelope schema's $id; kind definitions reference its
@@ -73,7 +73,7 @@ type Schema struct{ s *jsonschema.Schema }
 var (
 	coordRE = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9]*(-[a-z0-9]+)*:(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-SNAPSHOT)?$`)
 	printer = message.NewPrinter(language.English)
-	rootURL = "urn:htg:schema"
+	rootURL = "urn:istando:schema"
 )
 
 // Compiler compiles schemas. It holds the envelope schema
@@ -288,7 +288,7 @@ func compileError(err error) error {
 	return &Error{Rule: "schema.invalid", Msg: err.Error()}
 }
 
-// pointerPath turns "urn:htg:schema#/properties/id/pattern" into
+// pointerPath turns "urn:istando:schema#/properties/id/pattern" into
 // "properties.id.pattern".
 func pointerPath(url string) string {
 	_, frag, _ := strings.Cut(url, "#")

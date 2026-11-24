@@ -26,7 +26,7 @@ metadataSchema:
           effect:
             description: >-
               Guidance for the consuming system. require-approval means the
-              consumer asks a person before acting; HTG itself has no approvals.
+              consumer asks a person before acting; Istando itself has no approvals.
             enum: [allow, deny, require-approval]
           action:
             description: What the rule governs, e.g. promote, call-tool, send-notification.

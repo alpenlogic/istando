@@ -1,4 +1,4 @@
-// Package version parses and orders HTG versions: MAJOR.MINOR.PATCH with an
+// Package version parses and orders Istando versions: MAJOR.MINOR.PATCH with an
 // optional -SNAPSHOT qualifier, compared numerically part by part.
 package version
 

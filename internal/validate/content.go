@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/alpenlogic/htg/internal/jschema"
-	"github.com/alpenlogic/htg/internal/syntax"
+	"istando.dev/internal/jschema"
+	"istando.dev/internal/syntax"
 )
 
 // content is layer 1b: the body parses strictly as its content type, then
@@ -281,7 +281,7 @@ func convertCell(cell string, types []string) (any, error) {
 }
 
 // formulaWarnings flags cells a spreadsheet app may run as a formula.
-// HTG is a guide, not a guard: a warning, not a rejection.
+// Istando is a guide, not a guard: a warning, not a rejection.
 func formulaWarnings(c *syntax.CSV, r *Result) {
 	for j, row := range c.Rows {
 		for i, cell := range row {

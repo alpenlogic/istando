@@ -52,7 +52,7 @@ const purgeRelease = `UPDATE version SET status = 'purged', content = NULL, summ
 
 func openFixture(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "htg.db"))
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "istando.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestPragmasOnEveryConnection(t *testing.T) {
 }
 
 func TestOpenTwice(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "htg.db")
+	path := filepath.Join(t.TempDir(), "istando.db")
 	for range 2 {
 		s, err := Open(context.Background(), path)
 		if err != nil {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alpenlogic/htg/internal/mac"
+	"istando.dev/internal/mac"
 )
 
 // Test values are assembled at run time so the repository itself holds no

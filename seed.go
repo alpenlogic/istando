@@ -1,6 +1,6 @@
-// Package htg embeds the registry seed: the reserved kinds and relations,
+// Package istando embeds the registry seed: the reserved kinds and relations,
 // and the envelope schema every entry is validated against.
-package htg
+package istando
 
 import "embed"
 

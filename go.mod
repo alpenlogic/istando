@@ -1,4 +1,4 @@
-module github.com/alpenlogic/htg
+module istando.dev
 
 go 1.27.3
 

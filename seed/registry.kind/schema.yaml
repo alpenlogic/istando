@@ -10,7 +10,7 @@ metadataSchema:
   type: object
   properties:
     purpose:
-      description: data = documents records of an external data system or task outputs; config = validates HTG entries (json/yaml schemaRef).
+      description: data = documents records of an external data system or task outputs; config = validates Istando entries (json/yaml schemaRef).
       enum: [data, config]
       default: data
     sourceRef:

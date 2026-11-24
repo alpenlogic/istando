@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	htg "github.com/alpenlogic/htg"
-	"github.com/alpenlogic/htg/internal/seed"
-	"github.com/alpenlogic/htg/internal/syntax"
-	"github.com/alpenlogic/htg/internal/version"
+	"istando.dev"
+	"istando.dev/internal/seed"
+	"istando.dev/internal/syntax"
+	"istando.dev/internal/version"
 )
 
 // fakeRegistry holds targets by exact coordinate.
@@ -111,7 +111,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	s, err := seed.Parse(htg.SeedFS)
+	s, err := seed.Parse(istando.SeedFS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestOpenAPI(t *testing.T) {
 // Every seed kind and relation passes layers 1-3 against its own kind.
 func TestSeedEntriesValidate(t *testing.T) {
 	f := newFixture(t)
-	s, err := seed.Parse(htg.SeedFS)
+	s, err := seed.Parse(istando.SeedFS)
 	if err != nil {
 		t.Fatal(err)
 	}

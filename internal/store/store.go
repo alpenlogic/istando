@@ -1,4 +1,4 @@
-// Package store owns the SQLite file. htg-server is the only process that
+// Package store owns the SQLite file. istando-server is the only process that
 // opens it, and every connection it opens goes through Open.
 package store
 

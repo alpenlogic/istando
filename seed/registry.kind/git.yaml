@@ -2,7 +2,7 @@ groupId: registry.kind
 artifactId: git
 version: 1.0.0-SNAPSHOT
 kind: registry.kind:kind
-summary: Points to code in a git repository - where it is, which commit, how to run it, and its typed inputs and outputs. HTG never stores or runs code.
+summary: Points to code in a git repository - where it is, which commit, how to run it, and its typed inputs and outputs. Istando never stores or runs code.
 tags: [registry:reserved]
 contentType: text/markdown        # body = usage notes for agents and people
 reserved: true
@@ -34,7 +34,7 @@ metadataSchema:
     credentialRef:
       description: >-
         Secret the consumer uses to fetch a private repository, resolved from
-        the consumer's own secrets manager at fetch time. HTG holds only the
+        the consumer's own secrets manager at fetch time. Istando holds only the
         reference.
       $ref: "registry:envelope:1.0.0#/$defs/secretRef"
     language:

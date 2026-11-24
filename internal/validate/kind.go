@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/alpenlogic/htg/internal/jschema"
+	"istando.dev/internal/jschema"
 )
 
 // Kind is a kind definition: the metadata of a registry.kind:kind entry.
