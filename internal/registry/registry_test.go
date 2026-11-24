@@ -170,7 +170,7 @@ func TestSnapshotLifecycle(t *testing.T) {
 	if err != nil || up.Rev != 2 || up.MAC == out.MAC {
 		t.Fatalf("update: %+v %v", up, err)
 	}
-	got, err := e.svc.Get(e.ctx, e.as("heather"), out.Coord)
+	got, err := e.svc.Get(e.ctx, e.as("heather"), out.Coord, GetOptions{})
 	if err != nil || string(got.Body) != "second" || got.Rev != 2 || got.ContentType != "text/plain" {
 		t.Fatalf("get: %+v %v", got, err)
 	}
@@ -189,7 +189,7 @@ func TestSnapshotLifecycle(t *testing.T) {
 	}
 
 	// Invisible means nonexistent.
-	_, err = e.svc.Get(e.ctx, e.as("carol"), out.Coord)
+	_, err = e.svc.Get(e.ctx, e.as("carol"), out.Coord, GetOptions{})
 	wantCode(t, err, CodeNotFound)
 	_, err = e.svc.Update(e.ctx, e.as("carols-agent"), out.Coord, 2, w)
 	wantCode(t, err, CodeNotFound)
@@ -204,7 +204,7 @@ func TestSnapshotLifecycle(t *testing.T) {
 	if _, err := e.svc.Delete(e.ctx, e.as("heather"), out.Coord, Bound{Rev: 2, MAC: up.MAC}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.svc.Get(e.ctx, e.as("heather"), out.Coord)
+	_, err = e.svc.Get(e.ctx, e.as("heather"), out.Coord, GetOptions{})
 	wantCode(t, err, CodeNotFound)
 	var left int
 	e.st.DB.QueryRow(`SELECT count(*) FROM revision WHERE version_pk NOT IN (SELECT pk FROM version)`).Scan(&left)
@@ -283,11 +283,11 @@ func TestPromote(t *testing.T) {
 	if err != nil || pr.Coord != "user.heather:notes:1.0.0" {
 		t.Fatalf("promote: %+v %v", pr, err)
 	}
-	rel, err := e.svc.Get(e.ctx, e.as("helper"), pr.Coord)
+	rel, err := e.svc.Get(e.ctx, e.as("helper"), pr.Coord, GetOptions{})
 	if err != nil || rel.State != "release" || rel.MAC != snap.MAC || rel.ReleasedAt == "" || string(rel.Body) != "body" {
 		t.Fatalf("release: %+v %v", rel, err)
 	}
-	old, _ := e.svc.Get(e.ctx, e.as("heather"), snap.Coord)
+	old, _ := e.svc.Get(e.ctx, e.as("heather"), snap.Coord, GetOptions{})
 	if old.State != "promoted" {
 		t.Fatalf("snapshot state %s", old.State)
 	}
@@ -436,7 +436,7 @@ func TestStatus(t *testing.T) {
 	if err := e.svc.SetStatus(e.ctx, e.as("heather"), pr.Coord, Deprecate, "use notes 2", "user.heather:notes"); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := e.svc.Get(e.ctx, e.as("heather"), pr.Coord)
+	got, _ := e.svc.Get(e.ctx, e.as("heather"), pr.Coord, GetOptions{})
 	if got.Status != "deprecated" || got.StatusReason != "use notes 2" {
 		t.Fatalf("status %+v", got)
 	}
@@ -649,8 +649,23 @@ func TestUnyankRestoresDeprecation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, _ := e.svc.Get(e.ctx, e.as("heather"), rel)
+	got, _ := e.svc.Get(e.ctx, e.as("heather"), rel, GetOptions{})
 	if got.Status != "deprecated" || got.StatusReason != "use b" || got.ReplacedBy != next {
 		t.Fatalf("after unyank: %+v", got)
+	}
+}
+
+// A second yank is refused, so un-yank always restores what the first
+// one replaced.
+func TestYankTwice(t *testing.T) {
+	e := newEnv(t, true)
+	rel := e.release("heather", "user.heather", "a", "1.0.0", "x")
+	if err := e.svc.SetStatus(e.ctx, e.as("heather"), rel, Yank, "broken", ""); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, e.svc.SetStatus(e.ctx, e.as("heather"), rel, Yank, "worse", ""), CodeConflict)
+	err := e.svc.SetStatus(e.ctx, e.as("notes-agent"), e.release("heather", "finance", "b", "1.0.0", "x"), Yank, "r", "")
+	if fe := wantCode(t, err, CodeForbidden); !strings.Contains(fe.Msg, "notes-agent's write grants don't cover finance") {
+		t.Fatalf("message %q", fe.Msg)
 	}
 }

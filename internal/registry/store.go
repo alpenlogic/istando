@@ -33,6 +33,8 @@ type row struct {
 	createdBy      int64
 	promotedBy     sql.NullInt64
 	releasedAt     sql.NullString
+	purgedBy       sql.NullInt64
+	purgedAt       sql.NullString
 }
 
 func (r *row) coord() string { return r.group + ":" + r.art + ":" + r.v.String() }
@@ -57,7 +59,7 @@ const rowCols = `
 	CASE WHEN a.kind_pk IS NULL THEN 'registry.kind:kind' ELSE ka.group_id || ':' || ka.artifact_id END, a.kind_pk,
 	v.major, v.minor, v.patch, v.snapshot, v.state, v.status, v.status_reason, v.replaced_by, v.shared,
 	v.kind_version_pk, v.summary, v.content_type, v.metadata, v.content, v.content_mac, v.mac_key_id, v.rev,
-	v.created_by_pk, v.promoted_by_pk, v.released_at
+	v.created_by_pk, v.promoted_by_pk, v.released_at, v.purged_by_pk, v.purged_at
 	FROM version v JOIN artifact a ON a.pk = v.artifact_pk LEFT JOIN artifact ka ON ka.pk = a.kind_pk`
 
 // rowColsNoContent reads everything but the body, for listings.
@@ -68,7 +70,7 @@ func scanRow(sc interface{ Scan(...any) error }) (*row, error) {
 	err := sc.Scan(&r.pk, &r.artifactPK, &r.group, &r.art, &r.kind, &r.kindArtifact,
 		&r.v.Major, &r.v.Minor, &r.v.Patch, &r.v.Snapshot, &r.state, &r.status, &r.statusReason, &r.replacedBy, &r.shared,
 		&r.kindVersion, &r.summary, &r.contentType, &r.metadata, &r.content, &r.mac, &r.macKeyID, &r.rev,
-		&r.createdBy, &r.promotedBy, &r.releasedAt)
+		&r.createdBy, &r.promotedBy, &r.releasedAt, &r.purgedBy, &r.purgedAt)
 	return r, err
 }
 

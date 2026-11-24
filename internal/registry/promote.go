@@ -66,6 +66,9 @@ func mayPromote(ctx context.Context, q querier, p *Principal, r *row, k *validat
 		return 0, err
 	}
 	if have < need {
+		if covered, narrowed := p.writesIn(r.group); p.Type == Agent && narrowed && !covered {
+			return 0, &Error{Code: CodeForbidden, Msg: fmt.Sprintf("R6: %s's write grants don't cover %s", p.Name, r.group)}
+		}
 		return 0, &Error{Code: CodeForbidden, Msg: fmt.Sprintf("R6: to %s a %s in %s, %s needs the %s role there", action, k.Name, r.group, p.person().Name, k.MinRole)}
 	}
 	if p.Type == Agent {
@@ -409,6 +412,10 @@ func (s *Service) SetStatus(ctx context.Context, p *Principal, coord, op, reason
 		case Deprecate:
 			next = "deprecated"
 		case Yank:
+			if r.status == "yanked" {
+				// A second yank would overwrite what un-yank restores.
+				return &Error{Code: CodeConflict, Msg: coord + " is already yanked; un-yank it first"}
+			}
 			// A yank is reversible: it keeps the replacement, and the
 			// audit row keeps the status and reason it replaced, so
 			// unyank can restore them.

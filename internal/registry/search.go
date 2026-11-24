@@ -137,7 +137,7 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 			return nil, err
 		}
 	}
-	v := &viewer{ctx: ctx, q: db, p: p, seen: map[string]bool{}, owners: map[string]string{}}
+	v := newViewer(ctx, db, p)
 	var cands []*candidate
 	for _, r := range all {
 		if ok, err := v.sees(r.group, r.shared); err != nil {
@@ -173,9 +173,8 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 	if end < len(cands) {
 		res.Next = encodeCursor(end, qh)
 	}
-	names := map[int64]string{}
 	for _, c := range cands[offset:end] {
-		h, err := v.hit(names, c)
+		h, err := v.hit(c)
 		if err != nil {
 			return nil, err
 		}
@@ -445,6 +444,7 @@ type viewer struct {
 	p      *Principal
 	seen   map[string]bool   // group -> visible (unshared)
 	owners map[string]string // group -> audience
+	names  map[int64]string  // principal pk -> name
 }
 
 func (v *viewer) sees(group string, shared bool) (bool, error) {
@@ -488,18 +488,8 @@ func (v *viewer) audience(group string, shared bool) (string, error) {
 
 // hit shapes a candidate as a result, with provenance names and the
 // related count.
-func (v *viewer) hit(names map[int64]string, c *candidate) (Hit, error) {
-	name := func(pk int64) (string, error) {
-		if n, ok := names[pk]; ok {
-			return n, nil
-		}
-		var n string
-		if err := v.q.QueryRowContext(v.ctx, `SELECT name FROM principal WHERE pk = ?`, pk).Scan(&n); err != nil {
-			return "", err
-		}
-		names[pk] = n
-		return n, nil
-	}
+func (v *viewer) hit(c *candidate) (Hit, error) {
+	name := v.name
 	h := Hit{Coord: c.coord(), Kind: c.kind, Version: c.v.String(), State: c.state, Status: c.status,
 		Audience: c.audience, Summary: c.summary.String, Tags: c.tags, ReleasedAt: c.releasedAt.String}
 	var err error
