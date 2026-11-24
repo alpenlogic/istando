@@ -3,8 +3,6 @@ package registry
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -407,6 +405,7 @@ func (s *Service) SetStatus(ctx context.Context, p *Principal, coord, op, reason
 			return err
 		}
 		var next string
+		var preStatus, preReason any // set by a yank, restored and cleared by un-yank (proposal 006)
 		detail := map[string]any{"from": r.status}
 		switch op {
 		case Deprecate:
@@ -417,21 +416,21 @@ func (s *Service) SetStatus(ctx context.Context, p *Principal, coord, op, reason
 				return &Error{Code: CodeConflict, Msg: coord + " is already yanked; un-yank it first"}
 			}
 			// A yank is reversible: it keeps the replacement, and the
-			// audit row keeps the status and reason it replaced, so
-			// unyank can restore them.
+			// row keeps the status and reason it replaced, so un-yank
+			// can restore them.
 			next, replacement = "yanked", r.replacedBy.String
-			detail["fromReason"] = r.statusReason.String
+			preStatus, preReason = r.status, nullString(r.statusReason.String)
 		case Unyank:
 			if r.status != "yanked" {
 				return &Error{Code: CodeConflict, Msg: coord + " is not yanked"}
 			}
-			next, reason, replacement = "active", "", ""
-			prev, prevReason, err := beforeYank(ctx, tx, coord)
-			if err != nil {
+			var prev, prevReason sql.NullString
+			if err := tx.QueryRowContext(ctx, `SELECT pre_yank_status, pre_yank_reason FROM version WHERE pk = ?`, r.pk).Scan(&prev, &prevReason); err != nil {
 				return err
 			}
-			if prev == "deprecated" {
-				next, reason, replacement = prev, prevReason, r.replacedBy.String
+			next, reason, replacement = "active", "", ""
+			if prev.String == "deprecated" {
+				next, reason, replacement = prev.String, prevReason.String, r.replacedBy.String
 			}
 		default:
 			return invalid(fmt.Sprintf("unknown status change %q", op), nil)
@@ -469,34 +468,13 @@ func (s *Service) SetStatus(ctx context.Context, p *Principal, coord, op, reason
 				return invalid("the replacement is rejected", issues)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE version SET status = ?, status_reason = ?, replaced_by = ? WHERE pk = ?`,
-			next, nullString(reason), nullString(replacement), r.pk); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE version SET status = ?, status_reason = ?, replaced_by = ?, pre_yank_status = ?, pre_yank_reason = ? WHERE pk = ?`,
+			next, nullString(reason), nullString(replacement), preStatus, preReason, r.pk); err != nil {
 			return err
 		}
 		detail["to"] = next
 		return audit(ctx, tx, p.PK, p.actingFor(), "status."+op, coord, detail)
 	})
-}
-
-// beforeYank reads the status and reason a release had before its latest
-// yank, from that yank's audit row.
-func beforeYank(ctx context.Context, q querier, coord string) (status, reason string, err error) {
-	var detail sql.NullString
-	err = q.QueryRowContext(ctx, `SELECT detail FROM audit WHERE action = 'status.yank' AND target = ? ORDER BY pk DESC LIMIT 1`, coord).Scan(&detail)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "active", "", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	var d struct {
-		From       string `json:"from"`
-		FromReason string `json:"fromReason"`
-	}
-	if err := json.Unmarshal([]byte(detail.String), &d); err != nil {
-		return "", "", err
-	}
-	return d.From, d.FromReason, nil
 }
 
 // AllowScan records an admin's approval of a scanner false positive on a

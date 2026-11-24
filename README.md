@@ -18,7 +18,7 @@ registry of tasks, tools and models.
 
 ## Status
 
-Beta 1 is under construction, built in six milestones:
+Beta 1 is under construction, built in seven milestones:
 
 | # | Milestone | Status |
 |---|-----------|--------|
@@ -27,7 +27,8 @@ Beta 1 is under construction, built in six milestones:
 | 3 | Snapshot and promotion lifecycle, permissions | Done |
 | 4 | Search | Done |
 | 5 | `get` and `resolve` | Done |
-| 6 | MCP server | Next |
+| 6 | REST API and MCP server | Next |
+| 7 | `istando` CLI | |
 
 Working today:
 

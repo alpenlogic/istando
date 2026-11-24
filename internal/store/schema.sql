@@ -129,6 +129,8 @@ CREATE TABLE version (
                   CHECK (status IN ('active','deprecated','yanked','purged')),
   status_reason   TEXT,
   replaced_by     TEXT,
+  pre_yank_status TEXT CHECK (pre_yank_status IN ('active','deprecated')),  -- what un-yank restores (proposal 006)
+  pre_yank_reason TEXT,                              -- the deprecation reason a yank replaced
   shared          INTEGER NOT NULL DEFAULT 0 CHECK (shared IN (0,1)),
   kind_version_pk INTEGER REFERENCES version(pk),
   summary         TEXT,
@@ -151,7 +153,8 @@ CREATE TABLE version (
   CHECK ((status = 'purged') = (content IS NULL)),
   CHECK (status <> 'purged' OR (summary IS NULL AND metadata IS NULL AND replaced_by IS NULL
          AND purged_by_pk IS NOT NULL AND purged_at IS NOT NULL AND status_reason IS NOT NULL)),
-  CHECK (status = 'purged' OR content_type IS NOT NULL)
+  CHECK (status = 'purged' OR content_type IS NOT NULL),
+  CHECK (status = 'purged' OR (status = 'yanked') = (pre_yank_status IS NOT NULL))
 );
 CREATE INDEX version_semver ON version (artifact_pk, major DESC, minor DESC, patch DESC, snapshot);
 
