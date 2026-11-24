@@ -23,16 +23,22 @@ INSERT INTO artifact (pk, group_id, artifact_id, kind_pk, created_by_pk) VALUES
   (3, 'registry.relation', 'related-to', 2, 2),
   (4, 'registry.relation', 'uses', 2, 2),
   (5, 'finance', 'quotes', 1, 1),
-  (6, 'finance', 'other', 1, 1);
+  (6, 'finance', 'other', 1, 1),
+  (7, 'registry.kind', 'task', 1, 2),
+  (8, 'registry.kind', 'policy', 1, 2);
 
 INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk, released_at, summary, metadata)
 VALUES
   (1,  1, 1, 0, 0, 0, 'release',  1, 'application/yaml', '', 'mac-k', 'k1', 2, '2026-11-22T00:00:00.000Z', 'kinds', '{}'),
   (2,  1, 1, 1, 0, 1, 'snapshot', 1, 'application/yaml', '', 'mac-k2', 'k1', 2, NULL, 'kinds', '{}'),
+  (3,  7, 1, 0, 0, 0, 'release',  1, 'application/yaml', '', 'mac-t', 'k1', 2, '2026-11-22T00:00:00.000Z', 'tasks', '{}'),
+  (4,  8, 1, 0, 0, 0, 'release',  1, 'application/yaml', '', 'mac-p', 'k1', 2, '2026-11-22T00:00:00.000Z', 'policies', '{}'),
   (10, 5, 1, 0, 0, 0, 'release',  1, 'text/markdown', 'released body', 'mac-r', 'k1', 1, NULL, 'quotes', '{"a":1}'),
   (11, 5, 1, 0, 0, 1, 'promoted', 1, 'text/markdown', 'released body', 'mac-r', 'k1', 1, NULL, 'quotes', '{"a":1}'),
   (12, 5, 1, 1, 0, 1, 'snapshot', 1, 'text/markdown', 'draft',         'mac-s', 'k1', 1, NULL, NULL, '{"a":1}'),
   (13, 6, 2, 0, 0, 0, 'release',  1, 'text/markdown', 'being created', 'mac-c', 'k1', 1, NULL, NULL, NULL);
+
+INSERT INTO artifact (pk, group_id, artifact_id, kind_pk, created_by_pk) VALUES (9, 'finance', 'job', 7, 1);
 
 INSERT INTO edge (pk, relation_pk, origin, source_field, subject_pk, subject_version_pk, object_coord, added_by_pk)
 VALUES (1, 4, 'derived', 'modelRef', 5, 10, 'finance:other:2.0.0', 1);
@@ -88,9 +94,14 @@ func TestSchemaChecks(t *testing.T) {
 			[]string{`INSERT INTO token (principal_pk, token_sha256) VALUES (99, 'h')`}, "FOREIGN KEY constraint failed"},
 
 		{"principal type is fixed",
-			[]string{`UPDATE principal SET type = 'agent', acts_for_pk = 1, is_admin = 0 WHERE pk = 2`}, "principal type is fixed"},
-		{"agent cannot be re-pointed at a system principal",
-			[]string{`UPDATE principal SET acts_for_pk = 2 WHERE pk = 3`}, "agents act for users only"},
+			[]string{`UPDATE principal SET type = 'user' WHERE pk = 2`}, "principal type is fixed"},
+		{"an agent's user is fixed",
+			[]string{`INSERT INTO principal (pk, name, type) VALUES (4, 'other', 'user')`,
+				`UPDATE principal SET acts_for_pk = 4 WHERE pk = 3`}, "one user for life"},
+		{"agent cannot join a team by update",
+			[]string{`INSERT INTO team (pk, name) VALUES (1, 'fin')`,
+				`INSERT INTO team_member VALUES (1, 1, 'member')`,
+				`UPDATE team_member SET principal_pk = 3 WHERE team_pk = 1`}, "team members must be users"},
 
 		// Revisions (proposal 002)
 		{"revisions are immutable",
@@ -149,13 +160,36 @@ func TestSchemaChecks(t *testing.T) {
 			[]string{strings.Replace(purgeRelease, "purged_by_pk = 1", "purged_by_pk = 1, content_type = 'text/plain'", 1)}, "released content is immutable"},
 		{"release without a kind pin",
 			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, content_type, content, content_mac, mac_key_id, created_by_pk)
-			          VALUES (5, 3, 0, 0, 0, 'release', 'text/markdown', 'x', 'm', 'k1', 1)`}, "a release pins a released kind"},
+			          VALUES (5, 3, 0, 0, 0, 'release', 'text/markdown', 'x', 'm', 'k1', 1)`}, "kind pin must be"},
 		{"release pinning a kind SNAPSHOT",
 			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
 			          VALUES (5, 3, 0, 0, 0, 'release', 2, 'text/markdown', 'x', 'm', 'k1', 1)`}, "a release pins a released kind"},
 		{"kind of kinds release pins itself",
 			[]string{`INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
 			          VALUES (50, 1, 2, 0, 0, 0, 'release', 50, 'application/yaml', '', 'm', 'k1', 2)`}, ""},
+		// Kind pins (proposal 003)
+		{"artifact without a kind",
+			[]string{`INSERT INTO artifact (group_id, artifact_id, kind_pk, created_by_pk) VALUES ('finance', 'x', NULL, 1)`}, "must be a kind entry"},
+		{"artifact whose kind is not a kind",
+			[]string{`INSERT INTO artifact (group_id, artifact_id, kind_pk, created_by_pk) VALUES ('finance', 'x', 5, 1)`}, "must be a kind entry"},
+		{"task pinning another kind",
+			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (9, 1, 0, 0, 1, 'snapshot', 4, 'text/markdown', 'x', 'm', 'k1', 1)`}, "own kind"},
+		{"task pinning its kind",
+			[]string{`INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (9, 1, 0, 0, 1, 'snapshot', 3, 'text/markdown', 'x', 'm', 'k1', 1)`}, ""},
+		{"self-pin outside the kind of kinds",
+			[]string{`INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (60, 9, 1, 0, 0, 1, 'snapshot', 60, 'text/markdown', 'x', 'm', 'k1', 1)`}, "own kind"},
+		{"kind of kinds SNAPSHOT pins itself",
+			[]string{`INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, kind_version_pk, content_type, content, content_mac, mac_key_id, created_by_pk)
+			          VALUES (60, 1, 3, 0, 0, 1, 'snapshot', 60, 'application/yaml', '', 'm', 'k1', 2)`}, ""},
+		{"SNAPSHOT re-pinned to another kind",
+			[]string{`UPDATE version SET kind_version_pk = 4 WHERE pk = 12`}, "own kind"},
+		{"SNAPSHOT re-pinned within its kind",
+			[]string{`UPDATE version SET kind_version_pk = 2 WHERE pk = 12`}, ""},
+		{"SNAPSHOT cannot move to another artifact",
+			[]string{`UPDATE version SET artifact_pk = 6 WHERE pk = 12`}, "belongs to one artifact"},
 		{"release status may change",
 			[]string{`UPDATE version SET status = 'deprecated', status_reason = 'old', replaced_by = 'finance:quotes:2.0.0' WHERE pk = 10`}, ""},
 		{"SNAPSHOT content may change",
@@ -171,7 +205,7 @@ func TestSchemaChecks(t *testing.T) {
 		{"purge cannot change the MAC",
 			[]string{strings.Replace(purgeRelease, "purged_by_pk = 1", "purged_by_pk = 1, content_mac = 'x'", 1)}, "released content is immutable"},
 		{"purge cannot change the kind pin",
-			[]string{strings.Replace(purgeRelease, "purged_by_pk = 1", "purged_by_pk = 1, kind_version_pk = 12", 1)}, "released content is immutable"},
+			[]string{strings.Replace(purgeRelease, "purged_by_pk = 1", "purged_by_pk = 1, kind_version_pk = 2", 1)}, "released content is immutable"},
 		{"purge must clear metadata",
 			[]string{strings.Replace(purgeRelease, "metadata = NULL,", "", 1)}, "released content is immutable"},
 		{"purged row cannot hold metadata",

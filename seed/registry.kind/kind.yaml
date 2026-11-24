@@ -83,7 +83,7 @@ metadataSchema:
           default: true
   $defs:
     mediaType:
-      enum: [text/markdown, text/plain, application/json, application/yaml, application/toml]
+      enum: [text/markdown, text/plain, text/csv, application/json, application/yaml, application/toml]
 maxBodyBytes: 131072
 promotion:
   minRole: maintainer

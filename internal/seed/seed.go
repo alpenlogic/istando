@@ -46,7 +46,7 @@ var (
 	ReservedKinds = []string{
 		"kind", "relation",
 		"agent", "skill", "task", "workflow", "prompt", "policy",
-		"schema", "json", "yaml", "toml", "openapi",
+		"schema", "json", "yaml", "toml", "openapi", "text", "csv",
 		"model", "service", "dataset", "git",
 	}
 	ReservedRelations = []string{
@@ -446,21 +446,23 @@ func (l *loader) createVersion(e *Entry, artifactPK int64) error {
 	if err != nil {
 		return err
 	}
-	r, err := l.exec(`
-		INSERT INTO version (artifact_pk, major, minor, patch, snapshot, state, kind_version_pk,
-		                     summary, content_type, metadata, content, content_mac, mac_key_id, created_by_pk)
-		VALUES (?, ?, ?, ?, 1, 'snapshot', ?, ?, ?, ?, ?, ?, ?, ?)`,
-		artifactPK, e.Version.Major, e.Version.Minor, e.Version.Patch, pin,
-		e.Summary, contentType, string(meta), emptyBody, sum, keyID, l.actor)
-	if err != nil {
+	// The pk is chosen here, not assigned by SQLite, because the kind of
+	// kinds pins itself and the schema checks the pin on INSERT. This is
+	// safe: the loader runs inside a BEGIN IMMEDIATE transaction.
+	var versionPK int64
+	if err := l.tx.QueryRowContext(l.ctx, `SELECT ifnull(max(pk), 0) + 1 FROM version`).Scan(&versionPK); err != nil {
 		return err
 	}
-	versionPK, _ := r.LastInsertId()
 	if e.Coord() == KindKind {
-		// The kind of kinds pins itself.
-		if _, err := l.exec(`UPDATE version SET kind_version_pk = pk WHERE pk = ?`, versionPK); err != nil {
-			return err
-		}
+		pin = sql.NullInt64{Int64: versionPK, Valid: true}
+	}
+	if _, err := l.exec(`
+		INSERT INTO version (pk, artifact_pk, major, minor, patch, snapshot, state, kind_version_pk,
+		                     summary, content_type, metadata, content, content_mac, mac_key_id, created_by_pk)
+		VALUES (?, ?, ?, ?, ?, 1, 'snapshot', ?, ?, ?, ?, ?, ?, ?, ?)`,
+		versionPK, artifactPK, e.Version.Major, e.Version.Minor, e.Version.Patch, pin,
+		e.Summary, contentType, string(meta), emptyBody, sum, keyID, l.actor); err != nil {
+		return err
 	}
 	if err := l.writeDerived(e, versionPK, 1, meta, sum, keyID); err != nil {
 		return err

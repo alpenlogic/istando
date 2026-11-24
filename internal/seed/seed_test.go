@@ -37,8 +37,8 @@ func TestParseEmbeddedSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Kinds) != 17 || len(s.Relations) != 13 {
-		t.Fatalf("got %d kinds, %d relations; want 17, 13", len(s.Kinds), len(s.Relations))
+	if len(s.Kinds) != 19 || len(s.Relations) != 13 {
+		t.Fatalf("got %d kinds, %d relations; want 19, 13", len(s.Kinds), len(s.Relations))
 	}
 	if s.Kinds[0].Coord() != KindKind {
 		t.Fatalf("first kind is %s", s.Kinds[0].Coord())
@@ -67,8 +67,8 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Created) != 30 {
-		t.Fatalf("created %d entries, want 30", len(res.Created))
+	if len(res.Created) != 32 {
+		t.Fatalf("created %d entries, want 32", len(res.Created))
 	}
 
 	q := func(query string, args ...any) int {
@@ -84,26 +84,26 @@ func TestLoad(t *testing.T) {
 		query string
 		want  int
 	}{
-		{"artifacts", `SELECT count(*) FROM artifact`, 30},
-		{"all SNAPSHOTs", `SELECT count(*) FROM version WHERE state = 'snapshot' AND snapshot = 1`, 30},
+		{"artifacts", `SELECT count(*) FROM artifact`, 32},
+		{"all SNAPSHOTs", `SELECT count(*) FROM version WHERE state = 'snapshot' AND snapshot = 1`, 32},
 		{"kind of kinds has no kind_pk", `SELECT count(*) FROM artifact WHERE kind_pk IS NULL`, 1},
 		{"kind of kinds pins itself", `SELECT count(*) FROM version v JOIN artifact a ON a.pk = v.artifact_pk
 			WHERE a.group_id = 'registry.kind' AND a.artifact_id = 'kind' AND v.kind_version_pk = v.pk`, 1},
 		{"kinds are kind entries", `SELECT count(*) FROM artifact a JOIN artifact k ON k.pk = a.kind_pk
-			WHERE a.group_id = 'registry.kind' AND k.group_id || ':' || k.artifact_id = 'registry.kind:kind'`, 16},
+			WHERE a.group_id = 'registry.kind' AND k.group_id || ':' || k.artifact_id = 'registry.kind:kind'`, 18},
 		{"relations are relation entries", `SELECT count(*) FROM artifact a JOIN artifact k ON k.pk = a.kind_pk
 			WHERE a.group_id = 'registry.relation' AND k.group_id || ':' || k.artifact_id = 'registry.kind:relation'`, 13},
 		{"every version pins its kind's version", `SELECT count(*) FROM version v JOIN artifact a ON a.pk = v.artifact_pk
 			JOIN version kv ON kv.pk = v.kind_version_pk
-			WHERE kv.artifact_pk = ifnull(a.kind_pk, a.pk)`, 30},
-		{"revision 1 each", `SELECT count(*) FROM revision WHERE rev = 1`, 30},
-		{"reserved tags", `SELECT count(*) FROM tag WHERE tag = 'registry:reserved' AND namespace = 'registry'`, 17},
-		{"search rows", `SELECT count(*) FROM search_text`, 30},
+			WHERE kv.artifact_pk = ifnull(a.kind_pk, a.pk)`, 32},
+		{"revision 1 each", `SELECT count(*) FROM revision WHERE rev = 1`, 32},
+		{"reserved tags", `SELECT count(*) FROM tag WHERE tag = 'registry:reserved' AND namespace = 'registry'`, 19},
+		{"search rows", `SELECT count(*) FROM search_text`, 32},
 		{"text search by coordinate", `SELECT count(*) FROM search_fts WHERE search_fts MATCH 'artifact_id : openapi'`, 1},
 		{"text search by summary", `SELECT count(*) FROM search_fts WHERE search_fts MATCH 'summary : predicate'`, 1},
-		{"audit rows", `SELECT count(*) FROM audit WHERE action = 'seed.create'`, 30},
-		{"MAC key id", `SELECT count(*) FROM version WHERE mac_key_id = 'test-1' AND length(content_mac) = 64`, 30},
-		{"content type", `SELECT count(*) FROM version WHERE content_type = 'application/yaml'`, 30},
+		{"audit rows", `SELECT count(*) FROM audit WHERE action = 'seed.create'`, 32},
+		{"MAC key id", `SELECT count(*) FROM version WHERE mac_key_id = 'test-1' AND length(content_mac) = 64`, 32},
+		{"content type", `SELECT count(*) FROM version WHERE content_type = 'application/yaml'`, 32},
 	}
 	for _, c := range checks {
 		if got := q(c.query); got != c.want {
@@ -143,10 +143,10 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Unchanged) != 30 || len(res.Created)+len(res.Updated) != 0 {
+	if len(res.Unchanged) != 32 || len(res.Created)+len(res.Updated) != 0 {
 		t.Fatalf("second load: %+v", res)
 	}
-	if got := q(`SELECT count(*) FROM revision`); got != 30 {
+	if got := q(`SELECT count(*) FROM revision`); got != 32 {
 		t.Errorf("second load wrote revisions: %d", got)
 	}
 }
@@ -226,8 +226,8 @@ func TestLoadTagOnlyChange(t *testing.T) {
 	var tags, revs int
 	st.DB.QueryRow(`SELECT count(*) FROM tag WHERE tag = 'stable'`).Scan(&tags)
 	st.DB.QueryRow(`SELECT count(*) FROM revision`).Scan(&revs)
-	if tags != 1 || revs != 30 {
-		t.Fatalf("stable tags %d, revisions %d; want 1, 30", tags, revs)
+	if tags != 1 || revs != 32 {
+		t.Fatalf("stable tags %d, revisions %d; want 1, 32", tags, revs)
 	}
 }
 
@@ -255,8 +255,8 @@ func TestLoadVersionBump(t *testing.T) {
 	// Entries written in this load pin the new kind:kind SNAPSHOT.
 	st.DB.QueryRow(`SELECT count(*) FROM version v JOIN version k ON k.pk = v.kind_version_pk
 		WHERE k.minor = 1 AND k.artifact_pk = (SELECT pk FROM artifact WHERE group_id = 'registry.kind' AND artifact_id = 'kind')`).Scan(&pinnedToNew)
-	if versions != 32 || selfPinned != 2 || pinnedToNew != 1 {
-		t.Fatalf("versions %d, self-pinned %d, pinned to new kind %d; want 32, 2, 1", versions, selfPinned, pinnedToNew)
+	if versions != 34 || selfPinned != 2 || pinnedToNew != 1 {
+		t.Fatalf("versions %d, self-pinned %d, pinned to new kind %d; want 34, 2, 1", versions, selfPinned, pinnedToNew)
 	}
 }
 
@@ -279,7 +279,7 @@ func TestLoadAfterKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Unchanged) != 30 {
+	if len(res.Unchanged) != 32 {
 		t.Fatalf("after rotation: %+v", res)
 	}
 }

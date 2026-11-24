@@ -33,7 +33,12 @@ Conventions:
 Open review questions are marked `# REVIEW:` inline.
 
 Kinds defined: kind, relation, agent, skill, task, workflow, schema, json,
-yaml, toml, openapi, policy, prompt, model, service, dataset, git.
+yaml, toml, openapi, text, csv, policy, prompt, model, service, dataset, git.
+
+These are the built-in kinds: they ship with HTG and live in
+`registry.kind`. An admin can add further kinds in `registry.kind.added`;
+kind names are unique across both groups, and anywhere a kind is named,
+its short name (`skill`) works as well as its coordinate.
 
 What each kind requires, and the cross-entry rules (A2–A3, S1–S2, D1–D2, G1,
 …), are in `docs/DESIGN.md` section 7. Valid sample entries are in

@@ -1,0 +1,32 @@
+groupId: registry.kind
+artifactId: csv
+version: 1.0.0-SNAPSHOT
+kind: registry.kind:kind
+summary: A small comma-separated table with a header row, optionally validated row by row by a schema entry - watch lists, code mappings, reference tables.
+tags: [registry:reserved]
+contentType: text/csv
+reserved: true
+metadataSchema:
+  type: object
+  additionalProperties: false
+  properties:
+    rowSchemaRef:
+      description: >-
+        When set, each row is converted to an object keyed by the header and
+        validated against this JSON Schema on every write. Cells are strings
+        unless the schema says otherwise.
+      $ref: "registry:envelope:1.0.0#/$defs/versionRef"
+indexed: []
+refFields:
+  - { path: rowSchemaRef, relation: validated-by, ref: version, targetKinds: ["registry.kind:schema"] }
+searchable: [body]
+maxBodyBytes: 131072
+promotion:
+  minRole: member
+  agentsMayPromote: true
+# Strict CSV rules apply (DESIGN.md section 7, layer 1b): RFC 4180, comma
+# delimiter, a required header row of unique non-empty names, and the same
+# number of fields on every row.
+# Reminder: HTG documents data, it does not hold it. Use csv for small
+# reference tables; datasets point to data stored elsewhere. Registry
+# content is visible to agents and may reach their model providers.

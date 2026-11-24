@@ -27,17 +27,19 @@ WHEN NEW.type IS NOT OLD.type
 BEGIN
   SELECT RAISE(ABORT, 'principal type is fixed');
 END;
-CREATE TRIGGER principal_acts_for_user_update
+-- An agent is an extension of one user, fixed at creation: it is never
+-- moved to another user.
+CREATE TRIGGER principal_acts_for_fixed
 BEFORE UPDATE OF acts_for_pk ON principal
-WHEN NEW.acts_for_pk IS NOT NULL
- AND (SELECT type FROM principal WHERE pk = NEW.acts_for_pk) <> 'user'
+WHEN NEW.acts_for_pk IS NOT OLD.acts_for_pk
 BEGIN
-  SELECT RAISE(ABORT, 'agents act for users only');
+  SELECT RAISE(ABORT, 'an agent belongs to one user for life');
 END;
 
--- Explicit permissions for agents and system principals, e.g.
--- 'generate:toml', 'write:group:finance'. An agent's effective permission
--- is its grants intersected with its user's permissions (Go).
+-- Explicit permissions for system principals, e.g. 'generate:toml'.
+-- An agent is an extension of its user: by default it has exactly its
+-- user's permissions. Rows for an agent only NARROW it (an allow-list
+-- within the user's permissions); no row means "same as the user" (Go).
 CREATE TABLE grant (
   principal_pk INTEGER NOT NULL REFERENCES principal(pk),
   permission   TEXT NOT NULL,
@@ -72,6 +74,12 @@ WHEN (SELECT type FROM principal WHERE pk = NEW.principal_pk) <> 'user'
 BEGIN
   SELECT RAISE(ABORT, 'team members must be users');
 END;
+CREATE TRIGGER team_member_users_only_update
+BEFORE UPDATE OF principal_pk ON team_member
+WHEN (SELECT type FROM principal WHERE pk = NEW.principal_pk) IS NOT 'user'
+BEGIN
+  SELECT RAISE(ABORT, 'team members must be users');
+END;
 
 CREATE TABLE group_owner (
   group_id        TEXT PRIMARY KEY,
@@ -95,6 +103,18 @@ CREATE TRIGGER artifact_kind_fixed
 BEFORE UPDATE OF kind_pk, group_id, artifact_id ON artifact
 BEGIN
   SELECT RAISE(ABORT, 'kind and coordinate are fixed; use relocation to rename');
+END;
+-- kind_pk is NULL only for registry.kind:kind, and otherwise names a kind
+-- entry (proposal 003). kind_pk never changes after insert.
+CREATE TRIGGER artifact_kind_required
+BEFORE INSERT ON artifact
+WHEN (NEW.kind_pk IS NULL
+      AND NOT (NEW.group_id = 'registry.kind' AND NEW.artifact_id = 'kind'))
+  OR (NEW.kind_pk IS NOT NULL
+      AND (SELECT group_id FROM artifact WHERE pk = NEW.kind_pk)
+          NOT IN ('registry.kind', 'registry.kind.added'))
+BEGIN
+  SELECT RAISE(ABORT, 'an artifact''s kind must be a kind entry');
 END;
 
 CREATE TABLE version (
@@ -180,6 +200,43 @@ WHEN NEW.state = 'release'
 -- (coalesce: a NULL kind_version_pk must fail the check, not make it unknown)
 BEGIN
   SELECT RAISE(ABORT, 'a release pins a released kind');
+END;
+-- A version never moves to another artifact, at any state: a SNAPSHOT can
+-- be edited, renumbered and promoted, but reusing it elsewhere is a copy
+-- into a new entry (proposal 003).
+CREATE TRIGGER version_artifact_fixed
+BEFORE UPDATE OF artifact_pk ON version
+WHEN NEW.artifact_pk IS NOT OLD.artifact_pk
+BEGIN
+  SELECT RAISE(ABORT, 'a version belongs to one artifact');
+END;
+-- Every version pins a version of its own artifact's kind; only
+-- registry.kind:kind (the one artifact with kind_pk NULL) pins itself or
+-- an earlier version of itself (proposal 003). The writer supplies the pk
+-- for a self-pin, since NEW.pk is only known when supplied.
+CREATE TRIGGER version_kind_pin_own_kind
+BEFORE INSERT ON version
+WHEN NOT coalesce(
+  CASE WHEN (SELECT kind_pk FROM artifact WHERE pk = NEW.artifact_pk) IS NULL
+       THEN NEW.kind_version_pk IS NEW.pk
+         OR (SELECT artifact_pk FROM version WHERE pk = NEW.kind_version_pk) = NEW.artifact_pk
+       ELSE (SELECT artifact_pk FROM version WHERE pk = NEW.kind_version_pk)
+            = (SELECT kind_pk FROM artifact WHERE pk = NEW.artifact_pk)
+  END, 0)
+BEGIN
+  SELECT RAISE(ABORT, 'kind pin must be a version of the entry''s own kind');
+END;
+CREATE TRIGGER version_kind_pin_own_kind_update
+BEFORE UPDATE OF kind_version_pk ON version
+WHEN NOT coalesce(
+  CASE WHEN (SELECT kind_pk FROM artifact WHERE pk = NEW.artifact_pk) IS NULL
+       THEN NEW.kind_version_pk IS NEW.pk
+         OR (SELECT artifact_pk FROM version WHERE pk = NEW.kind_version_pk) = NEW.artifact_pk
+       ELSE (SELECT artifact_pk FROM version WHERE pk = NEW.kind_version_pk)
+            = (SELECT kind_pk FROM artifact WHERE pk = NEW.artifact_pk)
+  END, 0)
+BEGIN
+  SELECT RAISE(ABORT, 'kind pin must be a version of the entry''s own kind');
 END;
 
 -- released_at is set once, at the end of promotion, and never changes:

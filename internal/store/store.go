@@ -4,8 +4,10 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
+	"encoding/binary"
 	"fmt"
 	"net/url"
 	"strings"
@@ -16,8 +18,18 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-// schemaVersion is stored in PRAGMA user_version once the schema is applied.
-const schemaVersion = 1
+// schemaVersion identifies the exact schema text and is stored in PRAGMA
+// user_version once the schema is applied. It is derived from a hash of
+// schema.sql, so every DDL change gets a new value without anyone having
+// to remember a bump. It is positive and never 0 (0 means a new file).
+var schemaVersion = func() int32 {
+	h := sha256.Sum256([]byte(schemaSQL))
+	v := int32(binary.BigEndian.Uint32(h[:4]) & 0x7fffffff)
+	if v == 0 {
+		v = 1
+	}
+	return v
+}()
 
 // Store wraps the database handle.
 type Store struct {
@@ -70,7 +82,7 @@ func (s *Store) Close() error { return s.DB.Close() }
 
 func (s *Store) migrate(ctx context.Context) error {
 	return s.Tx(ctx, func(tx *sql.Tx) error {
-		var v int
+		var v int32
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 			return err
 		}
@@ -78,7 +90,10 @@ func (s *Store) migrate(ctx context.Context) error {
 		case v == schemaVersion:
 			return nil
 		case v != 0:
-			return fmt.Errorf("store: database schema version %d, this build expects %d", v, schemaVersion)
+			// Pre-release: there are no migrations yet. A database made by
+			// another build must be recreated rather than run without the
+			// current triggers.
+			return fmt.Errorf("store: database schema %d is from a different (pre-release) build, this build has %d; recreate the database", v, schemaVersion)
 		}
 		if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
 			return fmt.Errorf("store: apply schema: %w", err)

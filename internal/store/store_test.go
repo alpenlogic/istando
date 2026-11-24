@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,5 +59,22 @@ func TestTxErrorRollsBack(t *testing.T) {
 	s.DB.QueryRow(`SELECT count(*) FROM team`).Scan(&n)
 	if n != 0 {
 		t.Error("failed transaction was committed")
+	}
+}
+
+// A database made by a build with a different schema is refused, so it
+// can't run without the current triggers.
+func TestOpenRefusesOtherSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "htg.db")
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := Open(context.Background(), path); err == nil || !strings.Contains(err.Error(), "recreate") {
+		t.Fatalf("err = %v, want a recreate error", err)
 	}
 }
