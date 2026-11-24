@@ -24,8 +24,8 @@ Beta 1 is under construction, built in six milestones:
 |---|-----------|--------|
 | 1 | SQLite schema and seed loader | Done |
 | 2 | Validation | Done |
-| 3 | Snapshot and promotion lifecycle, permissions | Next |
-| 4 | Search | |
+| 3 | Snapshot and promotion lifecycle, permissions | Done |
+| 4 | Search | Next |
 | 5 | `get` and `resolve` | |
 | 6 | MCP server | |
 
@@ -40,16 +40,27 @@ Working today:
 - JSON Schema 2020-12 validation, with references limited to the registry;
 - entry validation: the envelope, content syntax, each kind's schemas, and
   the rules that check references and relations between entries.
+- principals (users, their agents, system accounts) with hashed access
+  tokens, group ownership and roles;
+- the SNAPSHOT lifecycle: create, update against a base revision, delete,
+  promote to an immutable release, deprecate, yank and un-yank;
+- an agent never promotes on its own: it gets back who can confirm and
+  the exact command, bound to the revision it saw.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `cmd/istando-server` | The registry service, the only process that opens the database |
+| `internal/registry` | Lifecycle and permissions: principals, tokens, roles, SNAPSHOTs, promotion, status |
+| `internal/validate` | Validation layers 1-3 and the cross-entry rules |
+| `internal/jschema` | JSON Schema 2020-12, with references limited to the registry |
+| `internal/scan` | Secret and card-number scanners |
 | `internal/store` | Schema and connection setup |
 | `internal/seed` | Seed loader |
 | `internal/syntax` | Strict content parsers |
 | `internal/version` | Version parsing and ordering |
+| `internal/canon` | Canonical JSON for stored metadata and MACs |
 | `internal/mac` | Keyed content hashes |
 | `seed/` | Reserved kinds and relations, as JSON Schema in YAML |
 | `examples/` | Sample entries |
@@ -71,6 +82,24 @@ curl http://127.0.0.1:8740/v1/health
 
 The server listens on loopback by default and refuses to listen on all
 interfaces.
+
+First-time setup works on the database file directly. Whoever can open the
+file is effectively an admin, so `-as` records who acted rather than
+proving it:
+
+```sh
+S="go run ./cmd/istando-server -db istando.db -mac-key-file mac.key"
+$S init-admin alice                 # prints alice's token once
+$S bootstrap -as alice              # releases the built-in kinds and relations
+$S add-principal -as alice -name alices-agent -type agent -user alice
+$S issue-token -as alice alices-agent
+```
+
+When an agent asks for a promotion, it gets back the exact command to
+confirm it, for example
+`istando promote user.alice:notes:1.0.0-SNAPSHOT --rev 3 --mac …`. Until
+the `istando` CLI talks to the server, run it as
+`$S promote -as alice -rev 3 -mac … user.alice:notes:1.0.0-SNAPSHOT`.
 
 ## License
 
