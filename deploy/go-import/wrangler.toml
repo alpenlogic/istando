@@ -1,0 +1,7 @@
+name = "istando-dev"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+routes = [
+  { pattern = "istando.dev", custom_domain = true },
+]
