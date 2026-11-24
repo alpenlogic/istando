@@ -70,7 +70,7 @@ func TestCompile(t *testing.T) {
 		{"no $schema", `{"type":"string"}`, ""},
 		{"local ref", `{"$defs":{"a":{"type":"string"}},"$ref":"#/$defs/a"}`, ""},
 		{"registry ref with fragment", `{"$ref":"reg:finance:quote-record:1.0.0#/$defs/ticker"}`, ""},
-		{"registry ref missing", `{"$ref":"reg:finance:nope:1.0.0"}`, "schema.ref"},
+		{"registry ref missing", `{"$ref":"reg:finance:nope:1.0.0"}`, "schema.ref-missing"},
 		{"reg: floating is not allowed", `{"$ref":"reg:finance:quote-record:1.x"}`, "schema.ref"},
 		{"relative ref", `{"$ref":"other.json"}`, "schema.ref"},
 		{"file ref", `{"$ref":"file:///etc/passwd"}`, "schema.ref"},

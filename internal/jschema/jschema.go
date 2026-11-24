@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
@@ -77,10 +78,23 @@ var (
 
 // Compiler compiles schemas. It holds the envelope schema
 // (seed/envelope.yaml), which kind definitions may reference.
-type Compiler struct{ envelope any }
+type Compiler struct {
+	envelope any
+	once     sync.Once
+	env      *Schema
+	envErr   error
+}
 
 // New returns a compiler with the given envelope document.
-func New(envelope any) *Compiler { return &Compiler{envelope} }
+func New(envelope any) *Compiler { return &Compiler{envelope: envelope} }
+
+// Envelope returns the compiled envelope schema (layer 1).
+func (cc *Compiler) Envelope() (*Schema, error) {
+	cc.once.Do(func() {
+		cc.env, cc.envErr = cc.Compile(cc.envelope, Options{KindDefinition: true})
+	})
+	return cc.env, cc.envErr
+}
 
 // Compile checks and compiles a schema document:
 //   - $schema is the 2020-12 dialect or absent;
@@ -95,9 +109,20 @@ func (cc *Compiler) Compile(doc any, opt Options) (*Schema, error) {
 			return nil, &Error{Rule: "schema.draft", Path: "$schema", Msg: fmt.Sprintf("only JSON Schema 2020-12 (%s) is accepted", Dialect)}
 		}
 	}
-	if err := checkRefs(doc, "", opt); err != nil {
+	if err := CheckRefs(doc, opt); err != nil {
 		return nil, err
 	}
+	return cc.compile(doc, "", opt)
+}
+
+// CompileAt compiles the schema at a JSON pointer inside a larger document
+// (e.g. "/components/schemas/Quote" in an OpenAPI 3.1 description). The
+// caller checks the document's refs with CheckRefs first.
+func (cc *Compiler) CompileAt(doc any, pointer string, opt Options) (*Schema, error) {
+	return cc.compile(doc, pointer, opt)
+}
+
+func (cc *Compiler) compile(doc any, pointer string, opt Options) (*Schema, error) {
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	c.AssertFormat()
@@ -110,7 +135,11 @@ func (cc *Compiler) Compile(doc any, opt Options) (*Schema, error) {
 	if err := c.AddResource(rootURL, doc); err != nil {
 		return nil, &Error{Rule: "schema.invalid", Msg: err.Error()}
 	}
-	s, err := c.Compile(rootURL)
+	loc := rootURL
+	if pointer != "" {
+		loc += "#" + pointer
+	}
+	s, err := c.Compile(loc)
 	if err != nil {
 		return nil, compileError(err)
 	}
@@ -131,7 +160,10 @@ func (s *Schema) Validate(v any) error {
 	return flatten(ve, "schema.validate")
 }
 
-// checkRefs walks the document for $ref and $dynamicRef values.
+// CheckRefs checks every $ref and $dynamicRef in a document: local,
+// reg:<exact coordinate>, or (kind definitions only) the envelope.
+func CheckRefs(doc any, opt Options) error { return checkRefs(doc, "", opt) }
+
 func checkRefs(v any, path string, opt Options) error {
 	switch t := v.(type) {
 	case map[string]any:
@@ -221,7 +253,7 @@ func compileError(err error) error {
 		return &Error{Rule: "schema.meta", Msg: se.Err.Error()}
 	case errors.As(err, &le):
 		if errors.Is(le.Err, ErrNotFound) {
-			return &Error{Rule: "schema.ref", Msg: fmt.Sprintf("%s: no such schema", le.URL)}
+			return &Error{Rule: "schema.ref-missing", Msg: fmt.Sprintf("%s: no such schema", le.URL)}
 		}
 		return &Error{Rule: "schema.ref", Msg: fmt.Sprintf("%s: %v", le.URL, le.Err)}
 	}
