@@ -408,6 +408,7 @@ CREATE TABLE scan_allow (
   version_pk     INTEGER NOT NULL REFERENCES version(pk) ON DELETE CASCADE,
   field_path     TEXT NOT NULL,
   span_mac       TEXT NOT NULL,         -- HMAC of the flagged span, never the span
+  mac_key_id     TEXT NOT NULL,         -- which server key made span_mac
   rule           TEXT NOT NULL,
   approved_by_pk INTEGER NOT NULL REFERENCES principal(pk),
   approved_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
