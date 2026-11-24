@@ -20,6 +20,6 @@ maxBodyBytes: 131072
 promotion:
   minRole: member
   agentsMayPromote: true
-# Strict YAML rules apply (DESIGN.md section 7, layer 1b): YAML 1.2, single document,
+# Strict YAML rules apply (DESIGN section 7, layer 1b): YAML 1.2, single document,
 # no duplicate keys, no anchors or aliases, no custom tags.
 # Reminder: registry data is not private; private data belongs in the data store.

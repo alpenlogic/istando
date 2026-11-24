@@ -37,7 +37,7 @@ maxBodyBytes: 524288
 promotion:
   minRole: member
   agentsMayPromote: true
-# Validation (DESIGN.md section 7, layer 1b): parse per its contentType; openapi
+# Validation (DESIGN section 7, layer 1b): parse per its contentType; openapi
 # field 3.1.x or 3.2.x (3.0 and Swagger 2.0 rejected - convert first);
 # validate against the OpenAPI meta-schema for that version; resolve and
 # compile every schema (3.1 schemas are JSON Schema 2020-12, the same as the

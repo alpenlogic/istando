@@ -27,7 +27,7 @@ metadataSchema:
 contentSchema:
   description: >-
     Body must be a JSON Schema 2020-12 document: meta-schema valid, compilable,
-    $refs local or to registry schemas only (DESIGN.md section 7, layer 1b).
+    $refs local or to registry schemas only (DESIGN section 7, layer 1b).
   dialect: https://json-schema.org/draft/2020-12/schema
 indexed: [purpose]
 refFields:

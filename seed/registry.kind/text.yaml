@@ -20,5 +20,5 @@ maxBodyBytes: 131072
 promotion:
   minRole: member
   agentsMayPromote: true
-# Text rules apply (DESIGN.md section 7, layer 1b): valid UTF-8, no
+# Text rules apply (DESIGN section 7, layer 1b): valid UTF-8, no
 # byte-order mark, no NUL bytes.

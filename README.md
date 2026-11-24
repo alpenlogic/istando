@@ -65,6 +65,13 @@ Working today:
   purging leaked content, and administering users, agents, tokens,
   teams and groups.
 
+## Documentation
+
+- [docs/specification.md](docs/specification.md): what Istando is and the
+  rules it keeps. Code comments cite it as "SPEC section N".
+- [docs/design-notes.md](docs/design-notes.md): search, the SQLite schema,
+  and validation, cited as "DESIGN section N" or by rule (R5, A3, …).
+
 ## Layout
 
 | Path | What |
