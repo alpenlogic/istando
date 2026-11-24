@@ -272,6 +272,10 @@ func mayWrite(ctx context.Context, q querier, p *Principal, group string, k *val
 		return nil
 	}
 	if systemGroup(group) {
+		if p.Type == Agent && p.User.Admin {
+			return &Error{Code: CodeNeedsUser, Msg: "kinds and relations are written by an admin in person",
+				NeedsUser: &NeedsUser{Action: "write in " + group, Confirmers: []string{p.User.Name}}}
+		}
 		if p.Type != User || !p.Admin {
 			return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("R6: %s is a system group; only an admin, in person, writes kinds and relations", group)}
 		}
@@ -298,7 +302,21 @@ func (s *Service) check(ctx context.Context, tx *sql.Tx, p *Principal, e *valida
 	if err := s.dropAllowed(ctx, tx, versionPK, res); err != nil {
 		return nil, err
 	}
-	issues, err := audience(ctx, tx, e.GroupID, res.Edges)
+	refs := make([]ref, 0, len(res.Edges)+len(e.Related))
+	for _, d := range res.Edges {
+		refs = append(refs, ref{path: "metadata." + d.SourceField, coord: d.ObjectCoord, target: d.Target})
+	}
+	view := &reg{q: tx, p: p}
+	for i, rel := range e.Related {
+		t, ok, err := view.Resolve(ctx, rel.Ref)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			refs = append(refs, ref{path: fmt.Sprintf("related[%d].ref", i), coord: rel.Ref, target: t})
+		}
+	}
+	issues, err := audience(ctx, tx, e.GroupID, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -342,8 +360,8 @@ func (s *Service) dropAllowed(ctx context.Context, tx *sql.Tx, versionPK int64, 
 		return err
 	}
 	type at struct {
-		path   string
-		offset int
+		path, rule string
+		offset     int
 	}
 	allowed := map[at]bool{}
 	hits := res.Hits[:0]
@@ -352,33 +370,40 @@ func (s *Service) dropAllowed(ctx context.Context, tx *sql.Tx, versionPK int64, 
 			return m.path == h.Path && m.rule == h.Rule && h.MatchesMAC(s.keys, m.keyID, m.sum)
 		})
 		if ok {
-			allowed[at{h.Path, h.Offset}] = true
+			allowed[at{h.Path, h.Rule, h.Offset}] = true
 		} else {
 			hits = append(hits, h)
 		}
 	}
 	res.Hits = hits
 	res.Issues = slices.DeleteFunc(res.Issues, func(i validate.Issue) bool {
-		return i.Rule == "R3" && allowed[at{i.Path, i.Offset}]
+		return i.Rule == "R3" && allowed[at{i.Path, i.Scanner, i.Offset}]
 	})
 	return nil
+}
+
+// ref is one reference an entry makes, for rule R5: a reference field, a
+// related item or a deprecation's replacement.
+type ref struct {
+	path, coord string
+	target      *validate.Target
 }
 
 // audience is rule R5: everyone who can see the entry can see what it
 // references. A personal entry may reference what its owner sees; a team
 // entry, its own team's entries; a system entry, system entries. Shared
 // releases and system entries are visible to everyone.
-func audience(ctx context.Context, q querier, group string, edges []validate.Edge) ([]validate.Issue, error) {
+func audience(ctx context.Context, q querier, group string, refs []ref) ([]validate.Issue, error) {
 	var issues []validate.Issue
 	o, ok, err := ownerOf(ctx, q, group)
 	if err != nil || !ok {
 		return nil, err
 	}
-	for _, e := range edges {
-		if e.Target == nil {
+	for _, e := range refs {
+		if e.target == nil {
 			continue
 		}
-		tg, ta, tv, _ := splitCoord(e.Target.Coord)
+		tg, ta, tv, _ := splitCoord(e.target.Coord)
 		if systemGroup(tg) {
 			continue
 		}
@@ -412,8 +437,8 @@ func audience(ctx context.Context, q querier, group string, edges []validate.Edg
 			visible = r > roleNone
 		}
 		if !visible {
-			issues = append(issues, validate.Issue{Layer: "3", Rule: "R5", Path: "metadata." + e.SourceField,
-				Msg: fmt.Sprintf("%s is not visible to everyone who can see %s", e.ObjectCoord, group)})
+			issues = append(issues, validate.Issue{Layer: "3", Rule: "R5", Path: e.path,
+				Msg: fmt.Sprintf("%s is not visible to everyone who can see %s", e.coord, group)})
 		}
 	}
 	return issues, nil
@@ -487,13 +512,9 @@ func (s *Service) manualEdges(ctx context.Context, tx *sql.Tx, p *Principal, art
 		if !ok {
 			t = nil
 		}
-		if rel.Relation == "supersedes" && t != nil && p.Type == Agent {
-			exec, err := s.executable(ctx, tx, t.Kind)
-			if err != nil {
+		if rel.Relation == "supersedes" && p.Type == Agent {
+			if err := s.agentSupersedes(ctx, tx, p, rel.Ref); err != nil {
 				return err
-			}
-			if exec {
-				return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("an agent can't add a supersedes edge onto %s (a %s)", rel.Ref, t.Kind)}
 			}
 		}
 		var n int
@@ -509,6 +530,39 @@ func (s *Service) manualEdges(ctx context.Context, tx *sql.Tx, p *Principal, art
 		if err := insertEdge(ctx, tx, rel.Relation, "", artPK, 0, rel.Ref, t, p.PK); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// agentSupersedes refuses an agent's supersedes edge onto an executable
+// kind. The edge is artifact-scoped, so the target's kind is read from the
+// artifact (fixed for life), whatever state its versions are in; a target
+// the agent can't see or that doesn't exist yet is refused too, since its
+// kind can't be checked.
+func (s *Service) agentSupersedes(ctx context.Context, tx *sql.Tx, p *Principal, coord string) error {
+	g, a, _, ok := splitCoord(coord)
+	var kind string
+	if ok {
+		if visible, err := canSee(ctx, tx, p, g, false); err != nil {
+			return err
+		} else if visible {
+			err := tx.QueryRowContext(ctx, `
+				SELECT CASE WHEN a.kind_pk IS NULL THEN 'registry.kind:kind' ELSE ka.group_id || ':' || ka.artifact_id END
+				FROM artifact a LEFT JOIN artifact ka ON ka.pk = a.kind_pk WHERE a.group_id = ? AND a.artifact_id = ?`, g, a).Scan(&kind)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+	}
+	if kind == "" {
+		return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("an agent can add a supersedes edge only onto an existing entry it can see; %s isn't one", coord)}
+	}
+	exec, err := s.executable(ctx, tx, kind)
+	if err != nil {
+		return err
+	}
+	if exec {
+		return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("an agent can't add a supersedes edge onto %s (a %s): it steers agents, so it follows that kind's promotion rule", coord, kind)}
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -528,4 +529,128 @@ func TestTokens(t *testing.T) {
 	}
 	_, err = e.svc.InitAdmin(e.ctx, "second")
 	wantCode(t, err, CodeConflict)
+}
+
+// Review follow-ups (milestone 3).
+
+// An agent's supersedes edge is checked against the target artifact's
+// fixed kind, whatever state its versions are in.
+func TestAgentSupersedes(t *testing.T) {
+	e := newEnv(t, true)
+	e.create("heather", Write{GroupID: "user.heather", ArtifactID: "greet", Version: "1.0.0-SNAPSHOT", Kind: "prompt",
+		Summary: "A greeting prompt.", Body: []byte("Say hello.")})
+	for i, target := range []string{"user.heather:greet", "user.heather:not-yet"} {
+		w := text("user.heather", fmt.Sprintf("n%d", i), "1.0.0-SNAPSHOT", "x")
+		w.Related = []validate.Related{{Ref: target, Relation: "supersedes"}}
+		_, err := e.svc.Create(e.ctx, e.as("helper"), w)
+		wantCode(t, err, CodeForbidden)
+	}
+	// A person may.
+	w := text("user.heather", "newer", "1.0.0-SNAPSHOT", "x")
+	w.Related = []validate.Related{{Ref: "user.heather:greet", Relation: "supersedes"}}
+	e.create("heather", w)
+}
+
+// R5 covers related items and a deprecation's replacement.
+func TestAudienceRelatedAndReplacement(t *testing.T) {
+	e := newEnv(t, true)
+	personal := e.release("heather", "user.heather", "rec", "1.0.0", "x")
+	w := text("finance", "readme", "1.0.0-SNAPSHOT", "x")
+	w.Related = []validate.Related{{Ref: personal, Relation: "related-to"}}
+	_, err := e.svc.Create(e.ctx, e.as("heather"), w)
+	if ie := wantCode(t, err, CodeInvalid); !hasRule(ie.Issues, "R5") {
+		t.Fatalf("issues %v", ie.Issues)
+	}
+	team := e.release("heather", "finance", "readme", "1.0.0", "x")
+	ie := wantCode(t, e.svc.SetStatus(e.ctx, e.as("heather"), team, Deprecate, "moved", personal), CodeInvalid)
+	if !hasRule(ie.Issues, "R5") {
+		t.Fatalf("issues %v", ie.Issues)
+	}
+	e.create("heather", text("finance", "next", "1.0.0-SNAPSHOT", "x"))
+	wantCode(t, e.svc.SetStatus(e.ctx, e.as("heather"), team, Deprecate, "moved", "finance:next:1.0.0-SNAPSHOT"), CodeInvalid)
+	next := e.release("heather", "finance", "next2", "1.0.0", "x")
+	if err := e.svc.SetStatus(e.ctx, e.as("heather"), team, Deprecate, "moved", next); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Narrowing limits every change an agent makes, not only writes.
+func TestNarrowedAgentStatus(t *testing.T) {
+	e := newEnv(t, true)
+	rel := e.release("heather", "finance", "readme", "1.0.0", "x")
+	wantCode(t, e.svc.SetStatus(e.ctx, e.as("notes-agent"), rel, Yank, "r", ""), CodeForbidden)
+	if err := e.svc.SetStatus(e.ctx, e.as("helper"), rel, Yank, "r", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Approving one scanner rule doesn't approve another at the same place.
+func TestScanAllowPerRule(t *testing.T) {
+	e := newEnv(t, true)
+	w := Write{GroupID: "user.heather", ArtifactID: "conf", Version: "1.0.0-SNAPSHOT", Kind: "json", Summary: "Config.", Body: []byte(`{}`)}
+	snap := e.create("heather", w)
+	// The key and the whole value start at the same character but differ
+	// in length, so both hits survive: one place, two rules.
+	fake := "AKIA" + "IOSFODNN7EXAMPLE"
+	value := fake + " (prod)"
+	w.Body = []byte(`{"password":"` + value + `"}`)
+	at := func(issues []validate.Issue, path, scanner string) bool {
+		for _, i := range issues {
+			if i.Path == path && i.Scanner == scanner {
+				return true
+			}
+		}
+		return false
+	}
+	_, err := e.svc.Update(e.ctx, e.as("heather"), snap.Coord, 1, w)
+	ie := wantCode(t, err, CodeInvalid)
+	if !at(ie.Issues, "body.password", "secret.prefix") || !at(ie.Issues, "body.password", "secret.assignment") {
+		t.Fatalf("issues %v", ie.Issues)
+	}
+	if err := e.svc.AllowScan(e.ctx, e.as("heather"), snap.Coord, "body.password", "secret.prefix", fake); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.svc.Update(e.ctx, e.as("heather"), snap.Coord, 1, w)
+	ie = wantCode(t, err, CodeInvalid)
+	if at(ie.Issues, "body.password", "secret.prefix") || !at(ie.Issues, "body.password", "secret.assignment") {
+		t.Fatalf("issues %v", ie.Issues)
+	}
+	// Assignment hits come from the field name, and can be approved too.
+	if err := e.svc.AllowScan(e.ctx, e.as("heather"), snap.Coord, "body.password", "secret.assignment", value); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.svc.Update(e.ctx, e.as("heather"), snap.Coord, 1, w)
+	if ie := wantCode(t, err, CodeInvalid); at(ie.Issues, "body.password", "secret.assignment") {
+		t.Fatalf("issues %v", ie.Issues)
+	}
+}
+
+// A deprecated kind still takes writes; deprecated means usable.
+func TestDeprecatedKindStillWritable(t *testing.T) {
+	e := newEnv(t, true)
+	if err := e.svc.SetStatus(e.ctx, e.as("heather"), "registry.kind:text:1.0.0", Deprecate, "use markdown", ""); err != nil {
+		t.Fatal(err)
+	}
+	snap := e.create("heather", text("user.heather", "a", "1.0.0-SNAPSHOT", "x"))
+	if _, err := e.svc.Update(e.ctx, e.as("heather"), snap.Coord, 1, text("", "", "", "y")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Un-yanking restores what the yank replaced.
+func TestUnyankRestoresDeprecation(t *testing.T) {
+	e := newEnv(t, true)
+	rel := e.release("heather", "user.heather", "a", "1.0.0", "x")
+	next := e.release("heather", "user.heather", "b", "1.0.0", "x")
+	for _, step := range []struct{ op, reason, repl string }{
+		{Deprecate, "use b", next}, {Yank, "broken", ""}, {Unyank, "", ""},
+	} {
+		if err := e.svc.SetStatus(e.ctx, e.as("heather"), rel, step.op, step.reason, step.repl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := e.svc.Get(e.ctx, e.as("heather"), rel)
+	if got.Status != "deprecated" || got.StatusReason != "use b" || got.ReplacedBy != next {
+		t.Fatalf("after unyank: %+v", got)
+	}
 }

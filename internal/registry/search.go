@@ -2,7 +2,9 @@ package registry
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -82,7 +84,8 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 	case limit < 0 || limit > maxLimit:
 		return nil, invalid(fmt.Sprintf("limit must be between 1 and %d", maxLimit), nil)
 	}
-	offset, err := decodeCursor(q.Cursor)
+	qh := queryHash(q)
+	offset, err := decodeCursor(q.Cursor, qh)
 	if err != nil {
 		return nil, err
 	}
@@ -95,16 +98,21 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 	if err != nil {
 		return nil, err
 	}
-	var ranks map[int64]float64
+	// Narrow to groups the caller could see before reading rows; the
+	// exact visibility check (most specific owner) follows in Go.
+	vw, vargs, err := visibleGroupsSQL(ctx, db, p)
+	if err != nil {
+		return nil, err
+	}
+	where, args = append(where, vw), append(args, vargs...)
+	match := ""
 	if strings.TrimSpace(q.Text) != "" {
-		match := ftsQuery(q.Text)
-		if ranks, err = textRanks(ctx, db, match); err != nil {
-			return nil, err
-		}
+		match = ftsQuery(q.Text)
 		where = append(where, `v.pk IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)`)
 		args = append(args, match)
 	}
-	rows, err := db.QueryContext(ctx, `SELECT `+rowCols+` WHERE `+strings.Join(where, " AND ")+`
+	// Search never needs bodies: content is not read.
+	rows, err := db.QueryContext(ctx, `SELECT `+rowColsNoContent+` WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY a.group_id, a.artifact_id, v.major DESC, v.minor DESC, v.patch DESC, v.snapshot`, args...)
 	if err != nil {
 		return nil, err
@@ -123,6 +131,12 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 		return nil, err
 	}
 
+	var ranks map[int64]float64
+	if match != "" {
+		if ranks, err = textRanks(ctx, db, match, all); err != nil {
+			return nil, err
+		}
+	}
 	v := &viewer{ctx: ctx, q: db, p: p, seen: map[string]bool{}, owners: map[string]string{}}
 	var cands []*candidate
 	for _, r := range all {
@@ -143,9 +157,7 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 	if err := loadTags(ctx, db, cands); err != nil {
 		return nil, err
 	}
-	if cands, err = s.tagFilter(ctx, v, q, cands); err != nil {
-		return nil, err
-	}
+	cands = tagFilter(q, cands)
 	if q.Latest || q.LatestMatching {
 		cands = latestPerArtifact(cands)
 	}
@@ -159,7 +171,7 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 	}
 	end := min(offset+limit, len(cands))
 	if end < len(cands) {
-		res.Next = encodeCursor(end)
+		res.Next = encodeCursor(end, qh)
 	}
 	names := map[int64]string{}
 	for _, c := range cands[offset:end] {
@@ -257,8 +269,14 @@ func ftsQuery(text string) string {
 	return strings.Join(terms, " ")
 }
 
-func textRanks(ctx context.Context, q querier, match string) (map[int64]float64, error) {
-	rows, err := q.QueryContext(ctx, `SELECT rowid, rank FROM search_fts WHERE search_fts MATCH ?`, match)
+// textRanks reads the FTS rank of the candidate rows only.
+func textRanks(ctx context.Context, q querier, match string, cands []*row) (map[int64]float64, error) {
+	pks := make([]int64, len(cands))
+	for i, c := range cands {
+		pks[i] = c.pk
+	}
+	list, _ := json.Marshal(pks)
+	rows, err := q.QueryContext(ctx, `SELECT rowid, rank FROM search_fts WHERE search_fts MATCH ? AND rowid IN (SELECT value FROM json_each(?))`, match, string(list))
 	if err != nil {
 		return nil, invalid("text: "+err.Error(), nil)
 	}
@@ -302,14 +320,15 @@ func loadTags(ctx context.Context, q querier, cands []*candidate) error {
 	return rows.Err()
 }
 
-// tagFilter is level 2 (DESIGN section 3). By default the tags of each
-// artifact's newest active release decide whether the artifact is
-// returned, so a superseded version is never the answer. With
-// latestMatching, each version is matched on its own tags.
-func (s *Service) tagFilter(ctx context.Context, v *viewer, q Query, cands []*candidate) ([]*candidate, error) {
+// tagFilter is level 2 (DESIGN section 3). By default each artifact
+// contributes at most one version: its newest release among the level 1
+// matches, and only if that release has the tags, so an old, superseded
+// version is never the answer. With latestMatching, each version is
+// matched on its own tags (and latest keeps the newest that has them).
+func tagFilter(q Query, cands []*candidate) []*candidate {
 	all, anyOf, none := lower(q.TagsAll), lower(q.TagsAny), lower(q.TagsNone)
 	if len(all)+len(anyOf)+len(none) == 0 {
-		return cands, nil
+		return cands
 	}
 	match := func(tags []string) bool {
 		has := func(want string) bool {
@@ -329,25 +348,16 @@ func (s *Service) tagFilter(ctx context.Context, v *viewer, q Query, cands []*ca
 		return !slices.ContainsFunc(none, has)
 	}
 	if q.LatestMatching {
-		return slices.DeleteFunc(cands, func(c *candidate) bool { return !match(c.tags) }), nil
+		return slices.DeleteFunc(cands, func(c *candidate) bool { return !match(c.tags) })
 	}
 	decided := map[int64]bool{}
-	var out []*candidate
-	for _, c := range cands {
-		ok, done := decided[c.artifactPK]
-		if !done {
-			tags, found, err := v.newestReleaseTags(c.artifactPK)
-			if err != nil {
-				return nil, err
-			}
-			ok = found && match(tags)
-			decided[c.artifactPK] = ok
+	return slices.DeleteFunc(cands, func(c *candidate) bool {
+		if decided[c.artifactPK] || c.state != "release" {
+			return true
 		}
-		if ok {
-			out = append(out, c)
-		}
-	}
-	return out, nil
+		decided[c.artifactPK] = true // candidates arrive newest first
+		return !match(c.tags)
+	})
 }
 
 func lower(tags []string) []string {
@@ -395,18 +405,32 @@ func sortByRelevance(cands []*candidate) {
 	})
 }
 
-func encodeCursor(offset int) string {
-	return base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(offset)))
+// queryHash identifies a query for its cursors: a cursor only continues
+// the query that issued it. Rows written between pages can still shift
+// results by one; the cursor is an offset.
+func queryHash(q Query) string {
+	q.Cursor = ""
+	b, _ := json.Marshal(q)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:6])
 }
 
-func decodeCursor(c string) (int, error) {
+func encodeCursor(offset int, qh string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(offset) + ":" + qh))
+}
+
+func decodeCursor(c, qh string) (int, error) {
 	if c == "" {
 		return 0, nil
 	}
 	b, err := base64.RawURLEncoding.DecodeString(c)
 	if err == nil {
-		if n, found := strings.CutPrefix(string(b), "o:"); found {
-			if off, err := strconv.Atoi(n); err == nil && off >= 0 {
+		parts := strings.Split(string(b), ":")
+		if len(parts) == 3 && parts[0] == "o" {
+			if parts[2] != qh {
+				return 0, invalid("cursor belongs to a different query", nil)
+			}
+			if off, err := strconv.Atoi(parts[1]); err == nil && off >= 0 {
 				return off, nil
 			}
 		}
@@ -462,48 +486,6 @@ func (v *viewer) audience(group string, shared bool) (string, error) {
 	return a, nil
 }
 
-// newestReleaseTags returns the tags of the newest active release of an
-// artifact that the caller sees.
-func (v *viewer) newestReleaseTags(artifact int64) ([]string, bool, error) {
-	rows, err := v.q.QueryContext(v.ctx, `
-		SELECT v.pk, v.shared, a.group_id FROM version v JOIN artifact a ON a.pk = v.artifact_pk
-		WHERE v.artifact_pk = ? AND v.state = 'release' AND v.released_at IS NOT NULL AND v.status = 'active'
-		ORDER BY v.major DESC, v.minor DESC, v.patch DESC`, artifact)
-	if err != nil {
-		return nil, false, err
-	}
-	type rel struct {
-		pk     int64
-		shared bool
-		group  string
-	}
-	var rels []rel
-	for rows.Next() {
-		var r rel
-		if err := rows.Scan(&r.pk, &r.shared, &r.group); err != nil {
-			rows.Close()
-			return nil, false, err
-		}
-		rels = append(rels, r)
-	}
-	rows.Close()
-	for _, r := range rels {
-		ok, err := v.sees(r.group, r.shared)
-		if err != nil {
-			return nil, false, err
-		}
-		if !ok {
-			continue
-		}
-		c := []*candidate{{row: &row{pk: r.pk}}}
-		if err := loadTags(v.ctx, v.q, c); err != nil {
-			return nil, false, err
-		}
-		return c[0].tags, true, nil
-	}
-	return nil, false, nil
-}
-
 // hit shapes a candidate as a result, with provenance names and the
 // related count.
 func (v *viewer) hit(names map[int64]string, c *candidate) (Hit, error) {
@@ -530,14 +512,17 @@ func (v *viewer) hit(names map[int64]string, c *candidate) (Hit, error) {
 		}
 	}
 	if c.status == "purged" {
-		return h, nil // a tombstone: no neighbourhood
+		// A tombstone shows no text: it exists to remove leaked text.
+		h.Summary, h.Tags = "", nil
+		return h, nil
 	}
 	h.Related, err = v.related(c.row)
 	return h, err
 }
 
 // related counts the visible edges out of and into a version (and its
-// artifact's manual edges). Dangling edges and edges whose other end the
+// artifact's manual edges). A promoted SNAPSHOT's edges are counted
+// through its release only. Dangling edges and edges whose other end the
 // caller can't see are not counted: invisible means nonexistent.
 func (v *viewer) related(r *row) (int, error) {
 	rows, err := v.q.QueryContext(v.ctx, `
@@ -547,7 +532,8 @@ func (v *viewer) related(r *row) (int, error) {
 		UNION ALL
 		SELECT sa.group_id, ifnull(sv.shared, 0) FROM edge e
 		  JOIN artifact sa ON sa.pk = e.subject_pk LEFT JOIN version sv ON sv.pk = e.subject_version_pk
-		WHERE e.removed_at IS NULL AND (e.object_version_pk = ? OR (e.object_version_pk IS NULL AND e.object_pk = ?))`,
+		WHERE e.removed_at IS NULL AND (e.object_version_pk = ? OR (e.object_version_pk IS NULL AND e.object_pk = ?))
+		  AND ifnull(sv.state, '') <> 'promoted'`,
 		r.pk, r.artifactPK, r.pk, r.artifactPK)
 	if err != nil {
 		return 0, err

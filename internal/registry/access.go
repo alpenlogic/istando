@@ -166,3 +166,55 @@ func anySlice[T any](xs []T) []any {
 	}
 	return out
 }
+
+// visibleGroupsSQL is a SQL condition (over artifact a, version v) that
+// keeps every row p may see, and little else: shared releases, system
+// groups, and the subtrees of the groups p has a role in. It is a
+// superset: a deeper group_owner row can give a subgroup to someone else,
+// so callers still check canSee.
+func visibleGroupsSQL(ctx context.Context, q querier, p *Principal) (string, []any, error) {
+	roots, err := roleRoots(ctx, q, p)
+	if err != nil {
+		return "", nil, err
+	}
+	conds := []string{"v.shared = 1", "a.group_id = 'registry'", "substr(a.group_id, 1, 9) = 'registry.'"}
+	var args []any
+	for _, r := range roots {
+		conds = append(conds, "a.group_id = ?", "substr(a.group_id, 1, ?) = ?")
+		args = append(args, r, len(r)+1, r+".")
+	}
+	return "(" + strings.Join(conds, " OR ") + ")", args, nil
+}
+
+// roleRoots lists the groups where p's person has a role by ownership:
+// user.<name>, groups owned by the user, and groups owned by their teams.
+// A system principal's roots are its write: grants.
+func roleRoots(ctx context.Context, q querier, p *Principal) ([]string, error) {
+	if p.Type == System {
+		var out []string
+		for _, g := range p.Grants {
+			if w, ok := strings.CutPrefix(g, "write:"); ok {
+				out = append(out, w)
+			}
+		}
+		return out, nil
+	}
+	u := p.person()
+	out := []string{"user." + u.Name}
+	rows, err := q.QueryContext(ctx, `
+		SELECT group_id FROM group_owner WHERE owner_user_pk = ?
+		UNION SELECT o.group_id FROM group_owner o JOIN team_member m ON m.team_pk = o.owner_team_pk WHERE m.principal_pk = ?`,
+		u.PK, u.PK)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g string
+		if err := rows.Scan(&g); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}

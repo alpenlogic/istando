@@ -60,6 +60,9 @@ const rowCols = `
 	v.created_by_pk, v.promoted_by_pk, v.released_at
 	FROM version v JOIN artifact a ON a.pk = v.artifact_pk LEFT JOIN artifact ka ON ka.pk = a.kind_pk`
 
+// rowColsNoContent reads everything but the body, for listings.
+var rowColsNoContent = strings.Replace(rowCols, "v.content,", "NULL,", 1)
+
 func scanRow(sc interface{ Scan(...any) error }) (*row, error) {
 	r := &row{}
 	err := sc.Scan(&r.pk, &r.artifactPK, &r.group, &r.art, &r.kind, &r.kindArtifact,
@@ -266,12 +269,13 @@ func (r *reg) DatasetURIs(ctx context.Context, except string) (map[string]string
 		if seen[key] {
 			continue
 		}
-		seen[key] = true // the newest version decides
+		// The newest version the writer can see decides.
 		if ok, err := canSee(ctx, r.q, r.p, d.g, d.shared); err != nil {
 			return nil, err
 		} else if !ok {
 			continue
 		}
+		seen[key] = true
 		v, err := syntax.ParseJSON([]byte(d.md.String))
 		if err != nil {
 			continue

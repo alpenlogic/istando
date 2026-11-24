@@ -48,7 +48,7 @@ Working today:
   the exact command, bound to the revision it saw.
 - search by coordinates, kind, version pattern (`1.2.x` never matches
   `1.20.0`), status, audience, tags and full text, limited to what the
-  caller can see.
+  caller can see. Relocation notes come with the relocate operation.
 
 ## Layout
 

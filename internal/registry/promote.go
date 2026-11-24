@@ -3,8 +3,11 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"istando.dev/internal/scan"
@@ -57,7 +60,8 @@ func mayPromote(ctx context.Context, q querier, p *Principal, r *row, k *validat
 	if p.Type == System {
 		return 0, &Error{Code: CodeForbidden, Msg: fmt.Sprintf("R6: system principals can't %s a %s", action, k.Name)}
 	}
-	have, err := role(ctx, q, p, r.group)
+	// writeRole: an agent's narrowing limits every change, not only writes.
+	have, err := writeRole(ctx, q, p, r.group)
 	if err != nil {
 		return 0, err
 	}
@@ -136,6 +140,12 @@ func (s *Service) promote(ctx context.Context, tx *sql.Tx, p *Principal, r *row,
 	pin, selfPin, err := releasePin(ctx, tx, r)
 	if err != nil {
 		return nil, err
+	}
+	if !selfPin && pin != r.kindVersion.Int64 {
+		// Validate against the kind the release will pin.
+		if k, err = s.kindDef(ctx, tx, pin); err != nil {
+			return nil, err
+		}
 	}
 	var used int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM version WHERE artifact_pk = ? AND major = ? AND minor = ? AND patch = ? AND snapshot = 0`,
@@ -394,16 +404,28 @@ func (s *Service) SetStatus(ctx context.Context, p *Principal, coord, op, reason
 			return err
 		}
 		var next string
+		detail := map[string]any{"from": r.status}
 		switch op {
 		case Deprecate:
 			next = "deprecated"
 		case Yank:
-			next = "yanked"
+			// A yank is reversible: it keeps the replacement, and the
+			// audit row keeps the status and reason it replaced, so
+			// unyank can restore them.
+			next, replacement = "yanked", r.replacedBy.String
+			detail["fromReason"] = r.statusReason.String
 		case Unyank:
 			if r.status != "yanked" {
 				return &Error{Code: CodeConflict, Msg: coord + " is not yanked"}
 			}
-			reason, replacement, next = "", "", "active"
+			next, reason, replacement = "active", "", ""
+			prev, prevReason, err := beforeYank(ctx, tx, coord)
+			if err != nil {
+				return err
+			}
+			if prev == "deprecated" {
+				next, reason, replacement = prev, prevReason, r.replacedBy.String
+			}
 		default:
 			return invalid(fmt.Sprintf("unknown status change %q", op), nil)
 		}
@@ -421,19 +443,53 @@ func (s *Service) SetStatus(ctx context.Context, p *Principal, coord, op, reason
 			}
 			return invalid("the reason is rejected", issues)
 		}
-		if replacement != "" {
-			if _, ok, err := (&reg{q: tx, p: p}).Resolve(ctx, replacement); err != nil {
+		if op == Deprecate && replacement != "" {
+			// The replacement is shown to everyone who sees this
+			// release, so it must be a release (not a SNAPSHOT that can
+			// be deleted) that they can all see (R5).
+			t, ok, err := (&reg{q: tx, p: p}).Resolve(ctx, replacement)
+			if err != nil {
 				return err
-			} else if !ok {
-				return invalid(replacement+" does not exist", nil)
+			}
+			if !ok || !t.Release {
+				return invalid(replacement+" is not a release; a replacement must be one", nil)
+			}
+			issues, err := audience(ctx, tx, r.group, []ref{{path: "replacedBy", coord: replacement, target: t}})
+			if err != nil {
+				return err
+			}
+			if len(issues) > 0 {
+				return invalid("the replacement is rejected", issues)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE version SET status = ?, status_reason = ?, replaced_by = ? WHERE pk = ?`,
 			next, nullString(reason), nullString(replacement), r.pk); err != nil {
 			return err
 		}
-		return audit(ctx, tx, p.PK, p.actingFor(), "status."+op, coord, map[string]any{"from": r.status, "to": next})
+		detail["to"] = next
+		return audit(ctx, tx, p.PK, p.actingFor(), "status."+op, coord, detail)
 	})
+}
+
+// beforeYank reads the status and reason a release had before its latest
+// yank, from that yank's audit row.
+func beforeYank(ctx context.Context, q querier, coord string) (status, reason string, err error) {
+	var detail sql.NullString
+	err = q.QueryRowContext(ctx, `SELECT detail FROM audit WHERE action = 'status.yank' AND target = ? ORDER BY pk DESC LIMIT 1`, coord).Scan(&detail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "active", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	var d struct {
+		From       string `json:"from"`
+		FromReason string `json:"fromReason"`
+	}
+	if err := json.Unmarshal([]byte(detail.String), &d); err != nil {
+		return "", "", err
+	}
+	return d.From, d.FromReason, nil
 }
 
 // AllowScan records an admin's approval of a scanner false positive on a
@@ -450,7 +506,17 @@ func (s *Service) AllowScan(ctx context.Context, p *Principal, coord, path, rule
 			return notFound(coord)
 		}
 		var sum, keyID string
-		for _, h := range scan.Text(path, span) {
+		hits := scan.Text(path, span)
+		if i := strings.LastIndexByte(path, '.'); i > 0 {
+			// secret.assignment comes from the field's name, as scan.Value
+			// sees it.
+			for _, h := range scan.Value(path[:i], map[string]any{path[i+1:]: span}) {
+				if h.Path == path {
+					hits = append(hits, h)
+				}
+			}
+		}
+		for _, h := range hits {
 			if h.Rule == rule {
 				sum, keyID = h.SpanMAC(s.keys)
 				break

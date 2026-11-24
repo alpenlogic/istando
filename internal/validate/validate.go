@@ -80,6 +80,7 @@ type Issue struct {
 	Path    string // field path: "groupId", "metadata.steps[2].ref", "body"
 	Line    int    // body line, when known
 	Offset  int    // character offset (scanner hits)
+	Scanner string // R3: the scanner rule that matched, e.g. secret.prefix
 	Msg     string
 	Warning bool
 }
@@ -283,7 +284,7 @@ func (v *Validator) scanAll(e *Entry, body any, r *Result) {
 			continue
 		}
 		seen[key] = true
-		r.add(Issue{Layer: "3", Rule: "R3", Path: h.Path, Offset: h.Offset, Msg: h.Error()})
+		r.add(Issue{Layer: "3", Rule: "R3", Path: h.Path, Offset: h.Offset, Scanner: h.Rule, Msg: h.Error()})
 		r.Hits = append(r.Hits, h)
 	}
 }

@@ -158,3 +158,62 @@ func TestSearchRelated(t *testing.T) {
 		}
 	}
 }
+
+// Review follow-ups (milestone 4).
+
+// By default the tags decide on each artifact's newest matching release,
+// and only that release is returned.
+func TestSearchTagsNeverSurfaceOldVersions(t *testing.T) {
+	e := newEnv(t, true)
+	e.release("heather", "user.heather", "lib", "1.0.0", "x")
+	e.release("heather", "user.heather", "lib", "1.1.0", "x")
+	e.release("heather", "user.heather", "lib", "2.0.0", "x", "stable")
+	for _, tt := range []struct {
+		q    Query
+		want string
+	}{
+		{Query{TagsAll: []string{"stable"}}, "user.heather:lib:2.0.0"},
+		{Query{TagsAll: []string{"stable"}, Version: "1.x"}, ""},
+		{Query{GroupID: "user.heather", TagsNone: []string{"stable"}, Version: "1.x"}, "user.heather:lib:1.1.0"},
+	} {
+		if got := strings.Join(e.search("heather", tt.q), " "); got != tt.want {
+			t.Errorf("%+v: got %q, want %q", tt.q, got, tt.want)
+		}
+	}
+	// The status filter applies to the release that decides.
+	if err := e.svc.SetStatus(e.ctx, e.as("heather"), "user.heather:lib:2.0.0", Deprecate, "old", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(e.search("heather", Query{TagsAll: []string{"stable"}, Status: "deprecated"}), " "); got != "user.heather:lib:2.0.0" {
+		t.Fatalf("deprecated with tags: %q", got)
+	}
+}
+
+func TestSearchCursorBoundToQuery(t *testing.T) {
+	e := searchEnv(t)
+	res, err := e.svc.Search(e.ctx, e.as("heather"), Query{GroupID: "user.heather", Limit: 1})
+	if err != nil || res.Next == "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	_, err = e.svc.Search(e.ctx, e.as("heather"), Query{GroupID: "finance", Limit: 1, Cursor: res.Next})
+	wantCode(t, err, CodeInvalid)
+}
+
+// A promoted SNAPSHOT's edges aren't counted beside its release's.
+func TestSearchRelatedAfterPromotion(t *testing.T) {
+	e := newEnv(t, true)
+	schema := e.create("heather", Write{GroupID: "user.heather", ArtifactID: "s", Version: "1.0.0-SNAPSHOT", Kind: "schema",
+		Summary: "A record.", Body: []byte(`{"type":"object"}`)})
+	if _, err := e.svc.Promote(e.ctx, e.as("heather"), schema.Coord, Bound{Rev: 1, MAC: schema.MAC}); err != nil {
+		t.Fatal(err)
+	}
+	rows := e.create("heather", Write{GroupID: "user.heather", ArtifactID: "rows", Version: "1.0.0-SNAPSHOT", Kind: "csv", Summary: "Rows.",
+		Metadata: map[string]any{"rowSchemaRef": "user.heather:s:1.0.0"}, Body: []byte("a\n1\n")})
+	if _, err := e.svc.Promote(e.ctx, e.as("heather"), rows.Coord, Bound{Rev: 1, MAC: rows.MAC}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.svc.Search(e.ctx, e.as("heather"), Query{ArtifactID: "s", Version: "1.0.0"})
+	if err != nil || len(res.Hits) != 1 || res.Hits[0].Related != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
