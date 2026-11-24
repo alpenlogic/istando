@@ -26,8 +26,8 @@ Beta 1 is under construction, built in six milestones:
 | 2 | Validation | Done |
 | 3 | Snapshot and promotion lifecycle, permissions | Done |
 | 4 | Search | Done |
-| 5 | `get` and `resolve` | Next |
-| 6 | MCP server | |
+| 5 | `get` and `resolve` | Done |
+| 6 | MCP server | Next |
 
 Working today:
 
@@ -49,6 +49,9 @@ Working today:
 - search by coordinates, kind, version pattern (`1.2.x` never matches
   `1.20.0`), status, audience, tags and full text, limited to what the
   caller can see. Relocation notes come with the relocate operation.
+- `get` by exact, floating (`g:a:1.x`) or artifact coordinate, with the
+  entry's neighborhood; `resolve` for the exact versions an entry depends
+  on, with version conflicts and yanked or purged dependencies reported.
 
 ## Layout
 
