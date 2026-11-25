@@ -638,6 +638,15 @@ user" as before. Only a person enrolls their own key; replacing it needs
 the current key's approval; a lost key is reset on the server's host
 (`istando-server approver-reset`).
 
+Once a person has enrolled a key, their own token needs the sheet too for
+what needs them in person: promote, delete, purge (on confirm), bootstrap,
+principals, tokens, teams, groups, share and scanner approvals. Reads and
+routine writes never ask. So a token read by someone else (an agent
+running as the same macOS user, say) can't do more than that person's
+agents can. It fails closed: with a key enrolled, an action that can't
+show the sheet is refused. Commands on the server's host
+(`istando-server ...`) don't ask; they are the recovery path.
+
 **People only** (CLI or UI with a user token):
 - `istando bootstrap` (admin);
 - `istando promote` for executable kinds;

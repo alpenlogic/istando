@@ -3,8 +3,13 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
+	"istando.dev/nod"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +31,7 @@ type env struct {
 	url     string
 	heather *api.Client // admin, a person
 	helper  *api.Client // heather's agent
+	svc     *registry.Service
 }
 
 // newEnv serves a bootstrapped registry with an admin (heather) and her
@@ -70,7 +76,7 @@ func newEnv(t *testing.T) *env {
 	}
 	ts := httptest.NewServer(New(svc, st.DB.PingContext, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(ts.Close)
-	return &env{t: t, ctx: ctx, url: ts.URL,
+	return &env{t: t, ctx: ctx, url: ts.URL, svc: svc,
 		heather: &api.Client{BaseURL: ts.URL, Token: adminToken},
 		helper:  &api.Client{BaseURL: ts.URL, Token: agentToken}}
 }
@@ -256,5 +262,80 @@ func TestApproverNone(t *testing.T) {
 	k, err := e.helper.Approver(context.Background())
 	if err != nil || k != nil {
 		t.Fatalf("got %+v %v", k, err)
+	}
+}
+
+// sheet answers like the nod helper with a software key.
+type sheet struct {
+	key    *ecdsa.PrivateKey
+	answer error
+	asked  []nod.Request
+}
+
+func (f *sheet) Ask(_ context.Context, req nod.Request) (*nod.Approval, error) {
+	f.asked = append(f.asked, req)
+	if f.answer != nil {
+		return nil, f.answer
+	}
+	raw, _ := req.Marshal()
+	sum := sha256.Sum256(raw)
+	sig, err := ecdsa.SignASN1(rand.Reader, f.key, sum[:])
+	return &nod.Approval{Request: raw, Signature: sig}, err
+}
+
+// Once heather has enrolled a key, her token's person-only actions need
+// the sheet; reads and routine writes don't.
+func TestPersonActionsNeedTouchID(t *testing.T) {
+	e := newEnv(t)
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	f := &sheet{key: k}
+	e.svc.SetApprover(f)
+
+	snap, err := e.heather.Create(e.ctx, api.Write{GroupID: "user.heather", ArtifactID: "n", Version: "1.0.0-SNAPSHOT", Kind: "text", Summary: "N.", Body: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No key yet: as before, no sheet.
+	if _, err := e.heather.Promote(e.ctx, snap.Coord, api.Bound{Rev: snap.Rev, MAC: snap.MAC}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.asked) != 0 {
+		t.Fatal("asked without a key")
+	}
+	if _, err := e.heather.EnrollApprover(e.ctx, (&nod.PublicKey{Key: &k.PublicKey}).String()); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := e.heather.Create(e.ctx, api.Write{GroupID: "user.heather", ArtifactID: "m", Version: "1.0.0-SNAPSHOT", Kind: "text", Summary: "M.", Body: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.asked) != 0 {
+		t.Fatal("a routine write asked")
+	}
+	f.answer = nod.ErrDeclined
+	_, err = e.heather.Promote(e.ctx, s2.Coord, api.Bound{Rev: s2.Rev, MAC: s2.MAC})
+	wantCode(t, err, api.CodeDeclined)
+	f.answer = nil
+	if _, err := e.heather.Promote(e.ctx, s2.Coord, api.Bound{Rev: s2.Rev, MAC: s2.MAC}); err != nil {
+		t.Fatal(err)
+	}
+	q := f.asked[len(f.asked)-1]
+	if q.Requester != "heather's token" || q.Action != "promote" || q.Subject != "user.heather:m to 1.0.0.RELEASE" {
+		t.Fatalf("request: %+v", q)
+	}
+	if _, err := e.heather.IssueToken(e.ctx, "helper", api.TokenRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if q := f.asked[len(f.asked)-1]; q.Action != "issue a token for" || q.Subject != "helper" {
+		t.Fatalf("token request: %+v", q)
+	}
+	// Fails closed when the sheet can't be shown.
+	f.answer = nod.ErrUnavailable
+	_, err = e.heather.IssueToken(e.ctx, "helper", api.TokenRequest{})
+	wantCode(t, err, api.CodeConflict)
+	n := len(f.asked)
+	if _, err := e.heather.Search(e.ctx, api.Query{}); err != nil || len(f.asked) != n {
+		t.Fatalf("search asked: %v", err)
 	}
 }

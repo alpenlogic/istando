@@ -157,16 +157,17 @@ func (s *Service) viaApproval(ctx context.Context, p *Principal, needs error, ve
 	return user, err
 }
 
-// sheetSubject names what the person approves. A release reads as the
-// release it makes, with the SNAPSHOT it comes from:
-// "finance:routing:1.0.0 (from 1.0.0-SNAPSHOT)".
+// sheetSubject names what the person approves. A promotion reads as the
+// release it makes: "your approval to promote finance:routing to
+// 1.0.0.RELEASE". The request stays bound to the SNAPSHOT's revision and
+// MAC through its digest.
 func sheetSubject(verb, coord string) string {
-	if verb != "release" {
+	if verb != "promote" {
 		return coord
 	}
 	g, a, v, ok := splitCoord(coord)
 	rel, snap := strings.CutSuffix(v, "-SNAPSHOT")
-	s := g + ":" + a + ":" + rel + " (from " + v + ")"
+	s := g + ":" + a + " to " + rel + ".RELEASE"
 	if !ok || !snap || len([]rune(s)) > nod.MaxFieldChars {
 		return coord
 	}
@@ -216,3 +217,32 @@ func (s *Service) auditApproval(ctx context.Context, requester, user *Principal,
 			"action": req.Action, "id": req.ID, "fingerprint": fingerprint})
 	})
 }
+
+// Confirm is the Touch ID gate for a person's own token: once a user has
+// enrolled an approval key, the actions that need them in person (promote,
+// delete, purge, administration) also need the sheet, so a token read by
+// someone else can't do them. Agents and system principals pass through
+// (their own rules apply); users without a key pass through as before.
+// It fails closed: with a key enrolled, an action that can't show the
+// sheet is refused. Commands run on the server's host don't come here.
+func (s *Service) Confirm(ctx context.Context, p *Principal, action, subject string, payload ...string) error {
+	if p.Type != User {
+		return nil
+	}
+	key, err := approverKey(ctx, s.st.DB, p.PK)
+	if err != nil || key == nil {
+		return err
+	}
+	if s.approve.approver == nil {
+		return &Error{Code: CodeConflict, Msg: p.Name + " confirms this with Touch ID, but this server can't show the sheet (istando-server -approve-helper)"}
+	}
+	requester := &Principal{PK: p.PK, Name: p.Name + "'s token", Type: User}
+	_, err = s.ask(ctx, requester, p, key, action, subject, nod.Digest(append([]string{action, subject}, payload...)...), "")
+	if errors.Is(err, nod.ErrUnavailable) {
+		return &Error{Code: CodeConflict, Msg: p.Name + " confirms this with Touch ID, and the sheet can't be shown: " + err.Error()}
+	}
+	return err
+}
+
+// SheetSubject is what the sheet names for an action on coord.
+func SheetSubject(action, coord string) string { return sheetSubject(action, coord) }

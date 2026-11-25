@@ -277,6 +277,9 @@ func (s *Server) delete(r *http.Request, p *registry.Principal) (int, any, error
 	if err != nil {
 		return 0, nil, err
 	}
+	if err := s.svc.Confirm(r.Context(), p, "delete", r.PathValue("coord"), strconv.FormatInt(b.Rev, 10), b.MAC); err != nil {
+		return 0, nil, err
+	}
 	out, err := s.svc.Delete(r.Context(), p, r.PathValue("coord"), b)
 	if err != nil {
 		return 0, nil, err
@@ -322,7 +325,11 @@ func (s *Server) promote(r *http.Request, p *registry.Principal) (int, any, erro
 	if err := decode(r, &b); err != nil {
 		return 0, nil, err
 	}
-	out, err := s.svc.Promote(r.Context(), p, r.PathValue("coord"), registry.Bound(b))
+	coord := r.PathValue("coord")
+	if err := s.svc.Confirm(r.Context(), p, "promote", registry.SheetSubject("promote", coord), strconv.FormatInt(b.Rev, 10), b.MAC); err != nil {
+		return 0, nil, err
+	}
+	out, err := s.svc.Promote(r.Context(), p, coord, registry.Bound(b))
 	if err != nil {
 		return 0, nil, err
 	}

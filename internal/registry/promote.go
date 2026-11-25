@@ -124,7 +124,7 @@ type Promoted struct {
 // reference must already be a release.
 func (s *Service) Promote(ctx context.Context, p *Principal, coord string, b Bound) (*Promoted, error) {
 	out, err := s.promoteOnce(ctx, p, coord, b)
-	user, aerr := s.viaApproval(ctx, p, err, "release", b.Reason)
+	user, aerr := s.viaApproval(ctx, p, err, "promote", b.Reason)
 	if aerr != nil || user == nil {
 		return out, cmp.Or(aerr, err)
 	}

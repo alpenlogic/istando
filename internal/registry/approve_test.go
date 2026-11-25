@@ -90,7 +90,7 @@ func TestApprovals(t *testing.T) {
 		t.Fatalf("approved: %+v %v", pr, err)
 	}
 	q := f.asked[len(f.asked)-1]
-	if q.Requester != "helper" || q.Action != "release" || q.Subject != "user.heather:a:1.0.0 (from 1.0.0-SNAPSHOT)" || q.Reason != "ready for Lori" || q.Service != "istando" {
+	if q.Requester != "helper" || q.Action != "promote" || q.Subject != "user.heather:a to 1.0.0.RELEASE" || q.Reason != "ready for Lori" || q.Service != "istando" {
 		t.Fatalf("request: %+v", q)
 	}
 
