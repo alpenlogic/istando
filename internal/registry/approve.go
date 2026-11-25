@@ -150,11 +150,27 @@ func (s *Service) viaApproval(ctx context.Context, p *Principal, needs error, ve
 		return nil, err
 	}
 	digest := nod.Digest(verb, nu.Coord, strconv.FormatInt(nu.Rev, 10), nu.MAC, strings.Join(nu.Tags, ","))
-	user, err := s.ask(ctx, p, p.User, key, verb, nu.Coord, digest, reason)
+	user, err := s.ask(ctx, p, p.User, key, verb, sheetSubject(verb, nu.Coord), digest, reason)
 	if errors.Is(err, nod.ErrUnavailable) {
 		return nil, nil
 	}
 	return user, err
+}
+
+// sheetSubject names what the person approves. A release reads as the
+// release it makes, with the SNAPSHOT it comes from:
+// "finance:routing:1.0.0 (from 1.0.0-SNAPSHOT)".
+func sheetSubject(verb, coord string) string {
+	if verb != "release" {
+		return coord
+	}
+	g, a, v, ok := splitCoord(coord)
+	rel, snap := strings.CutSuffix(v, "-SNAPSHOT")
+	s := g + ":" + a + ":" + rel + " (from " + v + ")"
+	if !ok || !snap || len([]rune(s)) > nod.MaxFieldChars {
+		return coord
+	}
+	return s
 }
 
 // ask shows the sheet to user's key and verifies the answer. requester is
