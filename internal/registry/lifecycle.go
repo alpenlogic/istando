@@ -604,6 +604,22 @@ func insertEdge(ctx context.Context, tx *sql.Tx, relation, sourceField string, s
 			}
 		}
 	}
+	if target == nil {
+		// Nothing resolved (say, only SNAPSHOTs so far), but the artifact
+		// may exist: attach to it now, as resolveDangling would on its
+		// next version, so reads resolve it the same way every time.
+		// Reads check visibility themselves.
+		if g, a, _, ok := splitCoord(objectCoord); ok {
+			var pk int64
+			err := tx.QueryRowContext(ctx, `SELECT pk FROM artifact WHERE group_id = ? AND artifact_id = ?`, g, a).Scan(&pk)
+			switch {
+			case err == nil:
+				objArt = pk
+			case !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
+		}
+	}
 	origin, field, subjVer := "derived", any(sourceField), any(subjectVersion)
 	if sourceField == "" {
 		origin, field = "manual", nil
@@ -650,6 +666,32 @@ func resolveDangling(ctx context.Context, tx *sql.Tx, group, art string, v versi
 	_, err := tx.ExecContext(ctx, `UPDATE edge SET object_version_pk = ? WHERE object_coord = ? AND object_version_pk IS NULL AND subject_version_pk IS NOT NULL`,
 		vpk, ga+":"+v.String())
 	return err
+}
+
+// AttachEdges attaches every edge still waiting for an artifact that now
+// exists, the way insertEdge does when it is written. Edges written
+// before insertEdge did that (to artifacts that had only SNAPSHOTs) stayed
+// dangling until the target's next version; the server runs this at
+// start. It returns how many edges it attached.
+func (s *Service) AttachEdges(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.st.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE edge SET object_pk = (
+			  SELECT a.pk FROM artifact a
+			  WHERE edge.object_coord = a.group_id || ':' || a.artifact_id
+			     OR substr(edge.object_coord, 1, length(a.group_id) + length(a.artifact_id) + 2) = a.group_id || ':' || a.artifact_id || ':')
+			WHERE object_pk IS NULL AND EXISTS (
+			  SELECT 1 FROM artifact a
+			  WHERE edge.object_coord = a.group_id || ':' || a.artifact_id
+			     OR substr(edge.object_coord, 1, length(a.group_id) + length(a.artifact_id) + 2) = a.group_id || ':' || a.artifact_id || ':')`)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n, err
 }
 
 // searchFields is the text search sees beyond coordinate and summary: the

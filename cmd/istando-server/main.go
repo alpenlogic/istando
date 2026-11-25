@@ -111,6 +111,11 @@ func run() error {
 	} else if n > 0 {
 		slog.Info("search text reindexed", "versions", n)
 	}
+	if n, err := svc.AttachEdges(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		slog.Info("waiting edges attached", "edges", n)
+	}
 	if *approveHelper != "" {
 		if _, err := os.Stat(*approveHelper); err != nil {
 			return fmt.Errorf("-approve-helper: %w", err)

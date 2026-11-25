@@ -135,6 +135,33 @@ var _ validate.Registry = (*reg)(nil)
 // Resolve finds what a reference points at: an exact version (SNAPSHOT or
 // finished release), or for g:a:N.x and g:a the newest usable release
 // (active or deprecated) in that major or overall.
+// SnapshotsOnly reports whether a floating or artifact reference names an
+// artifact the writer can see that has SNAPSHOTs but no usable release
+// (in that major, for g:a:1.x).
+func (r *reg) SnapshotsOnly(ctx context.Context, ref string) (bool, error) {
+	g, a, vs, ok := splitCoord(ref)
+	major, floating := strings.CutSuffix(vs, ".x")
+	if !ok || (vs != "" && !floating) {
+		return false, nil
+	}
+	visible, err := canSee(ctx, r.q, r.p, g, false)
+	if err != nil || !visible {
+		return false, err
+	}
+	where, args := "", []any{g, a}
+	if floating {
+		m, err := version.Parse(major + ".0.0")
+		if err != nil {
+			return false, nil
+		}
+		where, args = ` AND v.major = ?`, append(args, m.Major)
+	}
+	var n int
+	err = r.q.QueryRowContext(ctx, `SELECT count(*) FROM version v JOIN artifact a ON a.pk = v.artifact_pk
+		WHERE a.group_id = ? AND a.artifact_id = ? AND v.snapshot = 1 AND v.status <> 'purged'`+where, args...).Scan(&n)
+	return n > 0, err
+}
+
 func (r *reg) Resolve(ctx context.Context, ref string) (*validate.Target, bool, error) {
 	g, a, vs, ok := splitCoord(ref)
 	if !ok {

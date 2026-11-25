@@ -78,7 +78,7 @@ func (v *Validator) references(ctx context.Context, e *Entry, k *Kind, m Mode, r
 			}
 			switch {
 			case !ok:
-				r.add(Issue{Layer: "3", Rule: "R1", Path: path, Msg: obj + " does not exist", Warning: !release})
+				r.add(Issue{Layer: "3", Rule: "R1", Path: path, Msg: v.missing(ctx, obj), Warning: !release})
 			case len(rf.TargetKinds) > 0 && !contains(rf.TargetKinds, t.Kind):
 				// Not attached as the edge's target: R1 has rejected
 				// the write, and R4 would only repeat it.
@@ -103,7 +103,7 @@ func (v *Validator) references(ctx context.Context, e *Entry, k *Kind, m Mode, r
 		}
 		edge := Edge{Relation: rel.Relation, ObjectCoord: rel.Ref}
 		if !ok {
-			r.add(Issue{Layer: "3", Rule: "R1", Path: path + ".ref", Msg: rel.Ref + " does not exist", Warning: !release})
+			r.add(Issue{Layer: "3", Rule: "R1", Path: path + ".ref", Msg: v.missing(ctx, rel.Ref), Warning: !release})
 		} else {
 			edge.Target = t
 		}
@@ -124,7 +124,7 @@ func (v *Validator) Relate(ctx context.Context, e *Entry, rel Related) (*Result,
 		return nil, err
 	}
 	if !ok {
-		r.add(Issue{Layer: "3", Rule: "R1", Path: "ref", Msg: rel.Ref + " does not exist"})
+		r.add(Issue{Layer: "3", Rule: "R1", Path: "ref", Msg: v.missing(ctx, rel.Ref)})
 		return r, nil
 	}
 	edge := Edge{Relation: rel.Relation, ObjectCoord: rel.Ref, Target: t}
@@ -170,4 +170,22 @@ func (v *Validator) edgeRules(ctx context.Context, e *Entry, edge Edge, path str
 		r.add(Issue{Layer: "3", Rule: "R4", Path: path, Msg: fmt.Sprintf("%s edge to %s would make a cycle", rel.Name, to)})
 	}
 	return nil
+}
+
+// SnapshotsOnly is implemented by a Registry that can tell a reference to
+// an artifact (g:a or g:a:1.x) with no usable release, only SNAPSHOTs,
+// from one to nothing at all.
+type SnapshotsOnly interface {
+	SnapshotsOnly(ctx context.Context, ref string) (bool, error)
+}
+
+// missing says why a reference resolved to nothing: an artifact with only
+// SNAPSHOTs has "no release yet", anything else "does not exist".
+func (v *Validator) missing(ctx context.Context, ref string) string {
+	if so, ok := v.reg.(SnapshotsOnly); ok {
+		if yes, err := so.SnapshotsOnly(ctx, ref); err == nil && yes {
+			return ref + " has no release yet, only SNAPSHOTs"
+		}
+	}
+	return ref + " does not exist"
 }
