@@ -51,6 +51,12 @@ func TestText(t *testing.T) {
 		{"paid is not an id", "body.paid", random40, []string{"secret.entropy"}},
 		{"recordings is not an id", "body.recordings", random40, []string{"secret.entropy"}},
 		{"prevent is not an id", "body.prevent", random40, []string{"secret.entropy"}},
+		// discobot's probes of the relaxed rules.
+		{"slack webhook in a url field", "body.webhook_url", "https://hooks.slack.com/services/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", []string{"secret.webhook"}},
+		{"discord webhook", "body", "https://discord.com/api/webhooks/123456789012345678/q8ZtR3vXk9Lm2Wp7Yb4Nc6Hd1Jf5", []string{"secret.webhook"}},
+		{"session id is a credential", "body.session_id", random40, []string{"secret.entropy"}},
+		{"api key id is a credential", "body.apiKeyId", random40, []string{"secret.entropy"}},
+		{"token url is not exempt", "body.token_url", "https://x.example/" + random40, []string{"secret.entropy"}},
 		// Cards.
 		{"visa", "body", "card 4111111111111111 ok", []string{"pan"}},
 		{"grouped with spaces", "body", "4111 1111 1111 1111", []string{"pan"}},

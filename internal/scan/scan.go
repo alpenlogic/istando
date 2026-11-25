@@ -57,6 +57,7 @@ var ruleText = map[string]string{
 	"secret.entropy":    "a long random-looking string, possibly a credential",
 	"secret.hex":        "a long random-looking hex string, possibly a key",
 	"secret.url":        "a password in a URL",
+	"secret.webhook":    "a webhook URL, which is itself the credential",
 	"pan":               "looks like a payment card number",
 }
 
@@ -70,6 +71,13 @@ var (
 		`|glpat-[A-Za-z0-9_-]{20,}` +
 		`|AIza[0-9A-Za-z_-]{35}` +
 		`|(?:sk|rk)_live_[0-9A-Za-z]{16,})`)
+	// Webhook URLs whose path is the credential.
+	webhookRE = regexp.MustCompile(`(?i)(?:` +
+		`hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{16,}` +
+		`|(?:discord|discordapp)\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]{16,}` +
+		`|[a-z0-9-]+\.webhook\.office\.com/webhookb2/[A-Za-z0-9@/_-]{16,}` +
+		`|hooks\.zapier\.com/hooks/catch/[0-9]+/[A-Za-z0-9]+` +
+		`|chat\.googleapis\.com/v1/spaces/[A-Za-z0-9_-]+/messages\?[^\s"']*key=[A-Za-z0-9_-]{16,})`)
 	pemRE        = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
 	urlPassRE    = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:([^\s/@]+)@`)
 	hexRE        = regexp.MustCompile(`^[0-9a-fA-F]+$`)
@@ -110,8 +118,15 @@ var (
 	opaqueFieldCamel = regexp.MustCompile(`[a-z0-9](Id|Ids|ID|Uuid|Cursor|Url|URL|Uri|URI|Link)$`)
 )
 
+// credentialish matches field names that hold credentials even when they
+// end like an id: session_id, api_key_id, auth_token_url, sessionId.
+var credentialish = regexp.MustCompile(`(?i)session|token|secret|key|auth|pass|cred|sig|nonce|cookie`)
+
 // opaque reports whether a field's values are random by design.
 func opaque(field string) bool {
+	if credentialish.MatchString(field) {
+		return false
+	}
 	return opaqueField.MatchString(field) || opaqueFieldCamel.MatchString(field)
 }
 
@@ -139,6 +154,9 @@ func Text(path, s string) []Hit {
 
 	for _, m := range prefixRE.FindAllStringSubmatchIndex(s, -1) {
 		add("secret.prefix", m[2], m[3])
+	}
+	for _, m := range webhookRE.FindAllStringIndex(s, -1) {
+		add("secret.webhook", m[0], m[1])
 	}
 	for _, m := range pemRE.FindAllStringIndex(s, -1) {
 		add("secret.pem", m[0], m[1])
