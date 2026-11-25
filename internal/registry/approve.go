@@ -236,7 +236,7 @@ func (s *Service) Confirm(ctx context.Context, p *Principal, action, subject str
 	if s.approve.approver == nil {
 		return &Error{Code: CodeConflict, Msg: p.Name + " confirms this with Touch ID, but this server can't show the sheet (istando-server -approve-helper)"}
 	}
-	requester := &Principal{PK: p.PK, Name: p.Name + "'s token", Type: User}
+	requester := &Principal{PK: p.PK, Name: "your istando token", Type: User}
 	_, err = s.ask(ctx, requester, p, key, action, subject, nod.Digest(append([]string{action, subject}, payload...)...), "")
 	if errors.Is(err, nod.ErrUnavailable) {
 		return &Error{Code: CodeConflict, Msg: p.Name + " confirms this with Touch ID, and the sheet can't be shown: " + err.Error()}

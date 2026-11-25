@@ -321,7 +321,7 @@ func TestPersonActionsNeedTouchID(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := f.asked[len(f.asked)-1]
-	if q.Requester != "heather's token" || q.Action != "promote" || q.Subject != "user.heather:m to 1.0.0.RELEASE" {
+	if q.Requester != "your istando token" || q.Action != "promote" || q.Subject != "user.heather:m to 1.0.0.RELEASE" {
 		t.Fatalf("request: %+v", q)
 	}
 	if _, err := e.heather.IssueToken(e.ctx, "helper", api.TokenRequest{}); err != nil {
