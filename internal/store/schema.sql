@@ -414,6 +414,16 @@ CREATE TRIGGER search_au AFTER UPDATE ON search_text BEGIN
   VALUES (new.version_pk, new.group_id, new.artifact_id, new.summary, new.fields, new.names);
 END;
 
+-- ── Approval keys (nod) ─────────────────────────────────────────────────
+-- A person's enrolled approval key: the public half of a Secure Enclave
+-- key that signs only with their Touch ID or login password. One per user.
+CREATE TABLE approver_key (
+  user_pk     INTEGER PRIMARY KEY REFERENCES principal(pk),
+  public_key  TEXT NOT NULL,                       -- nod's one-line form
+  fingerprint TEXT NOT NULL,
+  enrolled_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
 -- ── Scanner allow markers and audit ────────────────────────────────────
 CREATE TABLE scan_allow (
   pk             INTEGER PRIMARY KEY,

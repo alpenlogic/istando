@@ -52,6 +52,8 @@ func New(svc *registry.Service, ping func(context.Context) error, log *slog.Logg
 	s.route("POST /v1/entries/{coord}/relate", s.relate(true))
 	s.route("POST /v1/entries/{coord}/unrelate", s.relate(false))
 	s.route("POST /v1/entries/{coord}/name", s.setName)
+	s.route("GET /v1/approver", s.approver)
+	s.route("PUT /v1/approver", s.enrollApprover)
 	s.route("POST /v1/entries/{coord}/alias", s.alias(true))
 	s.route("POST /v1/entries/{coord}/unalias", s.alias(false))
 	s.adminRoutes()
@@ -136,6 +138,7 @@ var statusOf = map[string]int{
 	api.CodeForbidden:       http.StatusForbidden,
 	api.CodeConflict:        http.StatusConflict,
 	api.CodeNeedsUser:       http.StatusForbidden,
+	api.CodeDeclined:        http.StatusForbidden,
 	api.CodeUnauthenticated: http.StatusUnauthorized,
 	api.CodeBadRequest:      http.StatusBadRequest,
 }
@@ -278,12 +281,12 @@ func (s *Server) delete(r *http.Request, p *registry.Principal) (int, any, error
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, &api.Deleted{Coord: out.Coord, Dependents: out.Dependents}, nil
+	return http.StatusOK, &api.Deleted{Coord: out.Coord, Dependents: out.Dependents, ApprovedBy: out.ApprovedBy}, nil
 }
 
 func queryBound(r *http.Request) (registry.Bound, error) {
 	q := r.URL.Query()
-	b := registry.Bound{MAC: q.Get("mac")}
+	b := registry.Bound{MAC: q.Get("mac"), Reason: q.Get("reason")}
 	if rev := q.Get("rev"); rev != "" {
 		n, err := strconv.ParseInt(rev, 10, 64)
 		if err != nil {
@@ -319,11 +322,11 @@ func (s *Server) promote(r *http.Request, p *registry.Principal) (int, any, erro
 	if err := decode(r, &b); err != nil {
 		return 0, nil, err
 	}
-	out, err := s.svc.Promote(r.Context(), p, r.PathValue("coord"), registry.Bound{Rev: b.Rev, MAC: b.MAC})
+	out, err := s.svc.Promote(r.Context(), p, r.PathValue("coord"), registry.Bound(b))
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, &api.Promoted{Coord: out.Coord, From: out.From}, nil
+	return http.StatusOK, &api.Promoted{Coord: out.Coord, From: out.From, ApprovedBy: out.ApprovedBy}, nil
 }
 
 func (s *Server) status(op string) handler {
@@ -348,6 +351,26 @@ func (s *Server) tag(add bool) handler {
 		}
 		return http.StatusOK, nil, f(r.Context(), p, r.PathValue("coord"), in.Tags)
 	}
+}
+
+func (s *Server) approver(r *http.Request, p *registry.Principal) (int, any, error) {
+	k, err := s.svc.Approver(r.Context(), p)
+	if err != nil || k == nil {
+		return http.StatusOK, nil, err
+	}
+	return http.StatusOK, api.Approver(*k), nil
+}
+
+func (s *Server) enrollApprover(r *http.Request, p *registry.Principal) (int, any, error) {
+	var in api.Enroll
+	if err := decode(r, &in); err != nil {
+		return 0, nil, err
+	}
+	k, err := s.svc.EnrollApprover(r.Context(), p, in.PublicKey)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, api.Approver(*k), nil
 }
 
 func (s *Server) setName(r *http.Request, p *registry.Principal) (int, any, error) {

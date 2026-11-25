@@ -623,6 +623,21 @@ prefix: clients already namespace by server name (Claude Code shows
   purge with leaked text clears any name or alias that holds it.
 - `tag` / `untag`.
 
+**Touch ID approvals (nod).** When an agent's `promote` or
+`delete_snapshot` needs its user, and the user has enrolled an approval
+key (`istando approver enroll`), the server shows the Touch ID sheet on
+its Mac (`istando-server -approve-helper`) and waits up to 2 minutes. The
+sheet's text is built from the service, the agent, the action and the
+coordinate; the agent's optional `reason` is shown labeled as its words.
+The approval is a signature by a Secure Enclave key that signs only with
+the person's Touch ID or login password, over a request bound to the
+revision and content MAC; the server verifies it against the enrolled
+public key and acts as the person (`approvedBy` in the result). Declining
+returns `declined`. Without a key or an approver, the agent gets "needs
+user" as before. Only a person enrolls their own key; replacing it needs
+the current key's approval; a lost key is reset on the server's host
+(`istando-server approver-reset`).
+
 **People only** (CLI or UI with a user token):
 - `istando bootstrap` (admin);
 - `istando promote` for executable kinds;

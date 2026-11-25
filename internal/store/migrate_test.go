@@ -15,7 +15,16 @@ import (
 // testdata, with data in it, and checks the migrated database matches a
 // fresh one and keeps its data.
 func TestMigrations(t *testing.T) {
-	old, err := os.ReadFile("testdata/schema-1.sql")
+	for _, tc := range []struct {
+		file    string
+		version int32
+	}{{"testdata/schema-1.sql", 1669039202}, {"testdata/schema-2.sql", 872712450}} {
+		t.Run(tc.file, func(t *testing.T) { testMigration(t, tc.file, tc.version) })
+	}
+}
+
+func testMigration(t *testing.T, file string, version int32) {
+	old, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +37,7 @@ func TestMigrations(t *testing.T) {
 	}
 	for _, q := range []string{string(old), fixture,
 		`INSERT INTO search_text (version_pk, group_id, artifact_id, summary, fields) VALUES (12, 'finance', 'quotes', 'stock quotes', 'tickers')`,
-		`PRAGMA user_version = 1669039202`} {
+		fmt.Sprintf(`PRAGMA user_version = %d`, version)} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}

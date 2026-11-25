@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,10 @@ Reading
 Confirming what an agent asked for (paste the command it printed)
   promote COORD -rev N -mac M              release a SNAPSHOT you reviewed
   delete COORD -rev N -mac M               delete a SNAPSHOT you reviewed
+
+Touch ID approvals (nod): agents' requests show the sheet on your Mac instead
+  approver                                 your enrolled key
+  approver enroll [-label L] [-nod PATH]   enroll the key nod enroll made
 
 Releases
   deprecate COORD -reason R [-replacement C]
@@ -311,6 +316,8 @@ func (c *command) dispatch(args []string) error {
 		return c.principal(args)
 	case "token":
 		return c.token(args)
+	case "approver":
+		return c.approver(args)
 	case "team":
 		return c.team(args)
 	case "group":
@@ -585,4 +592,44 @@ func (c *command) group(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("group %s: assign or reassign", args[0])
+}
+
+// approver shows or enrolls your Touch ID approval key. enroll reads the
+// public key from nod (nod pubkey), so nothing is pasted by hand.
+func (c *command) approver(args []string) error {
+	if len(args) == 0 {
+		k, err := c.c.Approver(c.ctx)
+		if err != nil {
+			return err
+		}
+		if k == nil {
+			c.printf("no approval key; run nod enroll, then istando approver enroll\n")
+			return nil
+		}
+		c.printf("%s %s (enrolled %s)\n", k.User, k.Fingerprint, k.EnrolledAt)
+		return nil
+	}
+	if args[0] != "enroll" {
+		return errors.New("approver: no command, or enroll")
+	}
+	fs := flag.NewFlagSet("approver enroll", flag.ContinueOnError)
+	label := fs.String("label", "default", "the nod key label")
+	nodPath := fs.String("nod", "nod", "path to the nod helper")
+	if _, err := flags(fs, args[1:], 0); err != nil {
+		return err
+	}
+	out, err := exec.CommandContext(c.ctx, *nodPath, "pubkey", "--label", *label).Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return fmt.Errorf("nod pubkey: %s", strings.TrimSpace(string(ee.Stderr)))
+		}
+		return fmt.Errorf("nod pubkey: %w", err)
+	}
+	k, err := c.c.EnrollApprover(c.ctx, strings.TrimSpace(string(out)))
+	if err != nil {
+		return err
+	}
+	c.printf("enrolled %s for %s\n", k.Fingerprint, k.User)
+	return nil
 }

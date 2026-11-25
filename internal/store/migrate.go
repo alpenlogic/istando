@@ -18,7 +18,7 @@ type migration struct {
 var migrations = []migration{
 	// Artifact names and aliases (get_index): artifact.name, the
 	// artifact_alias table, and a names column in the search index.
-	{from: 1669039202, to: 0, sql: `
+	{from: 1669039202, to: 872712450, sql: `
 ALTER TABLE artifact ADD COLUMN name TEXT;
 CREATE TABLE artifact_alias (
   artifact_pk INTEGER NOT NULL REFERENCES artifact(pk),
@@ -51,6 +51,15 @@ CREATE TRIGGER search_au AFTER UPDATE ON search_text BEGIN
   VALUES (new.version_pk, new.group_id, new.artifact_id, new.summary, new.fields, new.names);
 END;
 INSERT INTO search_fts (search_fts) VALUES ('rebuild');
+`},
+	// Touch ID approvals (nod): each person's enrolled public key.
+	{from: 872712450, to: 0, sql: `
+CREATE TABLE approver_key (
+  user_pk     INTEGER PRIMARY KEY REFERENCES principal(pk),
+  public_key  TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  enrolled_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
 `},
 }
 

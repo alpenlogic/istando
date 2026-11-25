@@ -151,6 +151,9 @@ func (c *Client) Delete(ctx context.Context, coord string, b Bound) (*Deleted, e
 	if b.MAC != "" {
 		q.Set("mac", b.MAC)
 	}
+	if b.Reason != "" {
+		q.Set("reason", b.Reason)
+	}
 	out := &Deleted{}
 	return out, c.do(ctx, http.MethodDelete, entryPath(coord), q, nil, out)
 }
@@ -159,6 +162,18 @@ func (c *Client) Delete(ctx context.Context, coord string, b Bound) (*Deleted, e
 func (c *Client) Promote(ctx context.Context, coord string, b Bound) (*Promoted, error) {
 	out := &Promoted{}
 	return out, c.do(ctx, http.MethodPost, entryPath(coord, "promote"), nil, b, out)
+}
+
+// Approver returns your enrolled approval key, or nil.
+func (c *Client) Approver(ctx context.Context) (*Approver, error) {
+	var out *Approver
+	return out, c.do(ctx, http.MethodGet, "/v1/approver", nil, nil, &out)
+}
+
+// EnrollApprover enrolls your approval key from nod's public key line.
+func (c *Client) EnrollApprover(ctx context.Context, line string) (*Approver, error) {
+	out := &Approver{}
+	return out, c.do(ctx, http.MethodPut, "/v1/approver", nil, Enroll{PublicKey: line}, out)
 }
 
 // Deprecate is istando.deprecate.

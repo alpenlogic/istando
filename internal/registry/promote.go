@@ -1,8 +1,10 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -17,6 +19,9 @@ import (
 type Bound struct {
 	Rev int64
 	MAC string
+	// Reason is an agent's own words for asking, shown on the Touch ID
+	// sheet as theirs. A person's confirmation ignores it.
+	Reason string
 }
 
 func (b Bound) check(r *row) error {
@@ -107,8 +112,9 @@ func mayPromote(ctx context.Context, q querier, p *Principal, r *row, k *validat
 
 // Promoted is the outcome of a promotion.
 type Promoted struct {
-	Coord string // the new release
-	From  string // the SNAPSHOT it came from
+	Coord      string // the new release
+	From       string // the SNAPSHOT it came from
+	ApprovedBy string // the person who approved an agent's request with Touch ID
 }
 
 // Promote turns a SNAPSHOT into the release with the same number. The
@@ -117,6 +123,20 @@ type Promoted struct {
 // Closure (promoting SNAPSHOT dependencies too) is not in beta.1: every
 // reference must already be a release.
 func (s *Service) Promote(ctx context.Context, p *Principal, coord string, b Bound) (*Promoted, error) {
+	out, err := s.promoteOnce(ctx, p, coord, b)
+	user, aerr := s.viaApproval(ctx, p, err, "release", b.Reason)
+	if aerr != nil || user == nil {
+		return out, cmp.Or(aerr, err)
+	}
+	nu := needsOf(err)
+	if out, err = s.promoteOnce(ctx, user, coord, Bound{Rev: nu.Rev, MAC: nu.MAC}); err != nil {
+		return nil, err
+	}
+	out.ApprovedBy = user.Name
+	return out, nil
+}
+
+func (s *Service) promoteOnce(ctx context.Context, p *Principal, coord string, b Bound) (*Promoted, error) {
 	var out *Promoted
 	err := s.st.Tx(ctx, func(tx *sql.Tx) error {
 		r, err := exactRow(ctx, tx, p, coord)
@@ -330,12 +350,27 @@ type Deleted struct {
 	Coord string
 	// Dependents are the visible entries whose references now dangle.
 	Dependents []string
+	ApprovedBy string // the person who approved an agent's request with Touch ID
 }
 
 // Delete removes a SNAPSHOT and its revisions; the audit row remains. It
 // is a true delete, so an agent gets "needs user" (SPEC section 6), and
 // the person confirming names the revision and MAC they reviewed.
 func (s *Service) Delete(ctx context.Context, p *Principal, coord string, b Bound) (*Deleted, error) {
+	out, err := s.deleteOnce(ctx, p, coord, b)
+	user, aerr := s.viaApproval(ctx, p, err, "delete", b.Reason)
+	if aerr != nil || user == nil {
+		return out, cmp.Or(aerr, err)
+	}
+	nu := needsOf(err)
+	if out, err = s.deleteOnce(ctx, user, coord, Bound{Rev: nu.Rev, MAC: nu.MAC}); err != nil {
+		return nil, err
+	}
+	out.ApprovedBy = user.Name
+	return out, nil
+}
+
+func (s *Service) deleteOnce(ctx context.Context, p *Principal, coord string, b Bound) (*Deleted, error) {
 	var out *Deleted
 	err := s.st.Tx(ctx, func(tx *sql.Tx) error {
 		r, err := exactRow(ctx, tx, p, coord)
@@ -593,4 +628,11 @@ func (s *Service) reindexKind(ctx context.Context, tx *sql.Tx, kindCoord string)
 		}
 	}
 	return nil
+}
+
+// needsOf is the NeedsUser behind an error viaApproval accepted.
+func needsOf(err error) *NeedsUser {
+	var e *Error
+	errors.As(err, &e)
+	return e.NeedsUser
 }

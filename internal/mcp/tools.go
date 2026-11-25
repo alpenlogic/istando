@@ -45,6 +45,8 @@ func strs(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
 }
 
+var reasonProp = str("Why you ask, in your own words (at most 300 characters). Shown on the Touch ID sheet, labeled as yours.")
+
 var coordProp = str("Exact version coordinate, e.g. user.alice:notes:1.0.0 or user.alice:notes:1.1.0-SNAPSHOT.")
 
 // writeProps are a SNAPSHOT's fields, shared by create and update.
@@ -201,32 +203,37 @@ var tools = []*tool{
 		},
 	},
 	{
-		name:   "delete_snapshot",
-		hints:  destructive,
-		desc:   "Ask to delete a SNAPSHOT. Deletion is a person's call: you get needs-user with the command your user runs.",
-		schema: obj([]string{"coord"}, map[string]any{"coord": coordProp}),
+		name:  "delete_snapshot",
+		hints: destructive,
+		desc: "Ask to delete a SNAPSHOT. Deletion is a person's call. If your user has Touch ID approvals set up, the sheet appears on their Mac " +
+			"and this call waits for them (up to 2 minutes): approvedBy on success, declined if they decline. Otherwise you get needs-user with the command your user runs.",
+		schema: obj([]string{"coord"}, map[string]any{"coord": coordProp, "reason": reasonProp}),
 		run: func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error) {
 			var a struct {
-				Coord string `json:"coord"`
+				Coord  string `json:"coord"`
+				Reason string `json:"reason"`
 			}
 			if err := decode(args, &a); err != nil {
 				return nil, err
 			}
-			return c.Delete(ctx, a.Coord, api.Bound{})
+			return c.Delete(ctx, a.Coord, api.Bound{Reason: a.Reason})
 		},
 	},
 	{
-		name:   "promote",
-		desc:   "Ask to release a SNAPSHOT. Agents never release on their own: if the promotion would pass, you get needs-user with the command your user runs; some kinds are a person's call from the start.",
-		schema: obj([]string{"coord"}, map[string]any{"coord": coordProp}),
+		name: "promote",
+		desc: "Ask to release a SNAPSHOT. Agents never release on their own. If the promotion would pass and your user has Touch ID approvals set up, " +
+			"the sheet appears on their Mac and this call waits for them (up to 2 minutes): approvedBy on success, declined if they decline. " +
+			"Otherwise you get needs-user with the command your user runs. Some kinds are a person's call from the start.",
+		schema: obj([]string{"coord"}, map[string]any{"coord": coordProp, "reason": reasonProp}),
 		run: func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error) {
 			var a struct {
-				Coord string `json:"coord"`
+				Coord  string `json:"coord"`
+				Reason string `json:"reason"`
 			}
 			if err := decode(args, &a); err != nil {
 				return nil, err
 			}
-			return c.Promote(ctx, a.Coord, api.Bound{})
+			return c.Promote(ctx, a.Coord, api.Bound{Reason: a.Reason})
 		},
 	},
 	{

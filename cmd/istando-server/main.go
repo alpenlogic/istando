@@ -14,6 +14,12 @@
 //	bootstrap -as ADMIN                     release the built-in kinds and relations
 //	promote -as USER -rev N -mac M COORD    confirm a promotion an agent asked for
 //	delete -as USER -rev N -mac M COORD     confirm a SNAPSHOT delete
+//	approver-reset USER                     remove a user's Touch ID approval key (lost Mac)
+//
+// With -approve-helper, an agent's promote or delete that needs its user
+// shows the Touch ID sheet (nod) on this Mac instead, when the user has
+// enrolled a key. The server must run in the user's GUI session (a
+// LaunchAgent) for the sheet to appear.
 package main
 
 import (
@@ -37,6 +43,7 @@ import (
 	"istando.dev/internal/seed"
 	"istando.dev/internal/server"
 	"istando.dev/internal/store"
+	"istando.dev/nod"
 )
 
 func main() {
@@ -53,6 +60,8 @@ func run() error {
 	flag.Var(&listen, "listen", "IP:port to serve on; repeat for more (default 127.0.0.1:8740). Non-loopback addresses need TLS")
 	certFile := flag.String("tls-cert", "", "TLS certificate (PEM) for non-loopback listeners")
 	tlsKeyFile := flag.String("tls-key", "", "TLS private key (PEM) for non-loopback listeners")
+	approveHelper := flag.String("approve-helper", "", "path to the nod helper; turns on Touch ID approvals")
+	approveLabel := flag.String("approve-label", "default", "which nod key the helper signs with")
 	flag.Parse()
 
 	if *keyFile == "" {
@@ -97,6 +106,13 @@ func run() error {
 		slog.Warn("seed text differs from a promoted entry; left unchanged", "coord", c)
 	}
 	svc := registry.New(st, keys, sd.Envelope, seed.ReservedKinds)
+	if *approveHelper != "" {
+		if _, err := os.Stat(*approveHelper); err != nil {
+			return fmt.Errorf("-approve-helper: %w", err)
+		}
+		svc.SetApprover(nod.Helper{Path: *approveHelper, Label: *approveLabel})
+		slog.Info("Touch ID approvals on", "helper", *approveHelper, "label", *approveLabel)
+	}
 	if !serving {
 		return command(ctx, svc, flag.Args())
 	}
@@ -249,6 +265,16 @@ func command(ctx context.Context, svc *registry.Service, args []string) error {
 		for _, d := range out.Dependents {
 			fmt.Println("  now dangling from", d)
 		}
+		return nil
+	case "approver-reset":
+		u, err := arg()
+		if err != nil {
+			return err
+		}
+		if err := svc.ResetApprover(ctx, u); err != nil {
+			return err
+		}
+		fmt.Println("removed the approval key of", u, "; they enroll a new one with istando approver enroll")
 		return nil
 	}
 	return fmt.Errorf("unknown command %q", name)

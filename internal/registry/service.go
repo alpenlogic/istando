@@ -29,6 +29,8 @@ type Service struct {
 
 	mu    sync.Mutex
 	kinds map[int64]*validate.Kind // by version pk; immutable (released or promoted) kind versions only
+
+	approve approvals // Touch ID approvals, when an approver is set
 }
 
 // New returns a service. envelope is the parsed seed/envelope.yaml and
@@ -52,6 +54,7 @@ const (
 	CodeForbidden Code = "forbidden"  // visible, but the caller may not do this
 	CodeConflict  Code = "conflict"   // state changed or doesn't allow it
 	CodeNeedsUser Code = "needs-user" // an agent asked for something only its user may confirm
+	CodeDeclined  Code = "declined"   // the person declined a Touch ID approval, or didn't answer
 )
 
 // Error is a refused operation.

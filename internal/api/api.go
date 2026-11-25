@@ -23,6 +23,8 @@
 //	POST   /v1/entries/{coord}/name       Name           istando.set_name
 //	POST   /v1/entries/{coord}/alias      Aliases        istando.alias
 //	POST   /v1/entries/{coord}/unalias    Aliases        istando.unalias
+//	GET    /v1/approver                                  your Touch ID approval key (null when none)
+//	PUT    /v1/approver               Enroll             enroll it (people only; replacing asks the current key)
 //
 // Every request except health carries "Authorization: Bearer ist_…". A
 // refusal is an Error with an HTTP status that matches its code.
@@ -40,6 +42,7 @@ const (
 	CodeForbidden       = "forbidden"       // 403: visible, but the caller may not do this
 	CodeConflict        = "conflict"        // 409: state changed or doesn't allow it
 	CodeNeedsUser       = "needs-user"      // 403: a person confirms it; see NeedsUser
+	CodeDeclined        = "declined"        // 403: the person declined a Touch ID approval, or didn't answer
 	CodeUnauthenticated = "unauthenticated" // 401: bad, expired or revoked token
 	CodeBadRequest      = "bad-request"     // 400: malformed JSON or parameters
 	CodeInternal        = "internal"        // 500
@@ -146,18 +149,35 @@ type Written struct {
 type Bound struct {
 	Rev int64  `json:"rev,omitempty"`
 	MAC string `json:"mac,omitempty"`
+	// Reason is an agent's own words, shown on the Touch ID sheet as theirs.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Promoted is the outcome of a promotion.
 type Promoted struct {
-	Coord string `json:"coord"`
-	From  string `json:"from"`
+	Coord      string `json:"coord"`
+	From       string `json:"from"`
+	ApprovedBy string `json:"approvedBy,omitempty"` // approved with Touch ID
 }
 
 // Deleted is the outcome of a SNAPSHOT delete.
 type Deleted struct {
 	Coord      string   `json:"coord"`
 	Dependents []string `json:"dependents,omitempty"`
+	ApprovedBy string   `json:"approvedBy,omitempty"` // approved with Touch ID
+}
+
+// Approver is a person's enrolled Touch ID approval key (nod).
+type Approver struct {
+	User        string `json:"user"`
+	PublicKey   string `json:"publicKey"`
+	Fingerprint string `json:"fingerprint"`
+	EnrolledAt  string `json:"enrolledAt"`
+}
+
+// Enroll is an approver enroll request: the line nod enroll printed.
+type Enroll struct {
+	PublicKey string `json:"publicKey"`
 }
 
 // StatusChange is a deprecate or yank request.

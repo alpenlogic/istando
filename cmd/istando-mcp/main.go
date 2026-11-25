@@ -45,7 +45,7 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	hc, err := api.HTTPClient(*caFile, 60*time.Second)
+	hc, err := api.HTTPClient(*caFile, 3*time.Minute) // a Touch ID approval waits up to 2 minutes
 	if err != nil {
 		return err
 	}
