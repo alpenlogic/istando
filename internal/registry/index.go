@@ -8,12 +8,18 @@ import (
 	"istando.dev/internal/version"
 )
 
-// IndexQuery asks for the index of everything the caller can see.
+// IndexQuery asks for the index of what the caller can see. Every
+// filter is optional; they combine with AND.
 type IndexQuery struct {
-	All        bool   // every version that isn't a tombstone, not just the current ones
-	Tombstones bool   // add purged versions (tombstones)
-	Limit      int    // default 500, at most 1000
-	Cursor     string // from a previous Index.Next
+	GroupID    string   // exact, or a subtree: finance.*
+	ArtifactID string   // exact, or a glob with *
+	Kind       []string // any of
+	Text       string   // words that must all appear in the coordinate, summary or searchable fields
+	Status     string   // active (default), deprecated, yanked, any; tombstones are separate
+	All        bool     // every matching version, not just the current ones
+	Tombstones bool     // add purged versions (tombstones)
+	Limit      int      // default 500, at most 1000
+	Cursor     string   // from a previous Index.Next
 }
 
 // IndexEntry is one line of the index.
@@ -36,11 +42,14 @@ const (
 )
 
 // Index lists what p can see, one line per version, ordered by
-// coordinate with each artifact's versions newest first. By default each
-// artifact contributes its newest release and, only when it is newer
-// than that release, its newest SNAPSHOT. All lists every version that
-// isn't a tombstone; Tombstones adds the tombstones. Promoted SNAPSHOTs
-// (the drafts a release was made from) are never listed.
+// coordinate with each artifact's versions newest first. Deprecated and
+// yanked versions are left out unless Status asks for them. By default
+// each artifact contributes its newest matching release and, only when
+// it is newer than that release, its newest SNAPSHOT. All lists every
+// matching version; Tombstones adds the tombstones. Promoted SNAPSHOTs
+// (the drafts a release was made from) are never listed. Text applies
+// after the current versions are picked, so an old version whose text
+// matches is never listed as if it were current.
 func (s *Service) Index(ctx context.Context, p *Principal, q IndexQuery) (*Index, error) {
 	limit := q.Limit
 	switch {
@@ -57,18 +66,16 @@ func (s *Service) Index(ctx context.Context, p *Principal, q IndexQuery) (*Index
 		return nil, err
 	}
 	db := s.st.DB
-	vw, args, err := visibleGroupsSQL(ctx, db, p)
+	where, args, err := s.filters(ctx, db, Query{GroupID: q.GroupID, ArtifactID: q.ArtifactID, Kind: q.Kind,
+		IncludeSnapshots: true, Status: q.Status}, version.Pattern{}, q.Tombstones)
 	if err != nil {
 		return nil, err
 	}
-	where := []string{
-		vw,
-		// Unfinished releases (mid-promotion) are never seen.
-		`(v.state = 'snapshot' OR (v.state = 'release' AND v.released_at IS NOT NULL))`,
+	vw, vargs, err := visibleGroupsSQL(ctx, db, p)
+	if err != nil {
+		return nil, err
 	}
-	if !q.Tombstones {
-		where = append(where, `v.status <> 'purged'`)
-	}
+	where, args = append(where, vw), append(args, vargs...)
 	rows, err := db.QueryContext(ctx, `SELECT `+rowColsNoContent+` WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY a.group_id, a.artifact_id, v.major DESC, v.minor DESC, v.patch DESC, v.snapshot`, args...)
 	if err != nil {
@@ -104,6 +111,11 @@ func (s *Service) Index(ctx context.Context, p *Principal, q IndexQuery) (*Index
 		}
 		picked = append(picked, pickIndex(seen, q.All)...)
 		i = j
+	}
+	if strings.TrimSpace(q.Text) != "" {
+		if picked, err = textMatches(ctx, db, ftsQuery(q.Text), picked); err != nil {
+			return nil, err
+		}
 	}
 
 	res := &Index{Entries: []IndexEntry{}}
@@ -166,4 +178,17 @@ func indexEntry(r *row) (IndexEntry, error) {
 		e.Name = n
 	}
 	return e, nil
+}
+
+// textMatches keeps the rows whose text matches. Tombstones have no
+// text, so they never match.
+func textMatches(ctx context.Context, q querier, match string, rs []*row) ([]*row, error) {
+	if len(rs) == 0 {
+		return rs, nil
+	}
+	ranks, err := textRanks(ctx, q, match, rs)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(rs, func(r *row) bool { _, ok := ranks[r.pk]; return !ok }), nil
 }

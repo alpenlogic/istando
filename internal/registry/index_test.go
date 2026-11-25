@@ -41,8 +41,13 @@ func TestIndex(t *testing.T) {
 	e.release("heather", "user.heather", "delta", "2.0.0", "delta two")
 	e.create("heather", text("user.heather", "delta", "1.5.0-SNAPSHOT", "delta backport"))
 	e.create("heather", text("user.heather", "draft", "0.1.0-SNAPSHOT", "just a draft"))
-	if err := e.svc.SetStatus(e.ctx, e.as("heather"), "user.heather:beta:1.20.0", Deprecate, "use delta", ""); err != nil {
-		t.Fatal(err)
+	// epsilon's newest release is deprecated; beta's only one is.
+	e.release("heather", "user.heather", "epsilon", "1.0.0", "epsilon one")
+	e.release("heather", "user.heather", "epsilon", "1.1.0", "epsilon two")
+	for _, c := range []string{"user.heather:beta:1.20.0", "user.heather:epsilon:1.1.0"} {
+		if err := e.svc.SetStatus(e.ctx, e.as("heather"), c, Deprecate, "use delta", ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// alpha 1.0.0 becomes a tombstone.
 	req := PurgeRequest{Coord: "user.heather:alpha:1.0.0", Reason: "wrong content"}
@@ -55,32 +60,45 @@ func TestIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	const (
+		gamma  = "finance:gamma:2.0.0 "
+		alpha  = "user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0 "
+		alpha0 = "user.heather:alpha:1.0.0(purged) "
+		beta   = "user.heather:beta:1.20.0(deprecated) "
+		delta  = "user.heather:delta:2.0.0 "
+		delta1 = "user.heather:delta:1.5.0-SNAPSHOT "
+		draft  = "user.heather:draft:0.1.0-SNAPSHOT "
+		eps1   = "user.heather:epsilon:1.1.0(deprecated) "
+		eps0   = "user.heather:epsilon:1.0.0 "
+		old    = "user.heather:old:1.0.0 "
+	)
 	tests := []struct {
 		name string
 		q    IndexQuery
 		want string
 	}{
-		{"default", IndexQuery{},
-			"finance:gamma:2.0.0 user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0 user.heather:beta:1.20.0(deprecated) " +
-				"user.heather:delta:2.0.0 user.heather:draft:0.1.0-SNAPSHOT user.heather:old:1.0.0"},
-		{"all", IndexQuery{All: true},
-			"finance:gamma:2.0.0 user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0 user.heather:beta:1.20.0(deprecated) " +
-				"user.heather:delta:2.0.0 user.heather:delta:1.5.0-SNAPSHOT user.heather:draft:0.1.0-SNAPSHOT " +
-				"user.heather:old:1.0.0"},
-		{"tombstones", IndexQuery{Tombstones: true},
-			"finance:gamma:2.0.0 user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0 user.heather:alpha:1.0.0(purged) " +
-				"user.heather:beta:1.20.0(deprecated) user.heather:delta:2.0.0 user.heather:draft:0.1.0-SNAPSHOT " +
-				"user.heather:old:1.0.0"},
-		{"all with tombstones", IndexQuery{All: true, Tombstones: true},
-			"finance:gamma:2.0.0 user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0 user.heather:alpha:1.0.0(purged) " +
-				"user.heather:beta:1.20.0(deprecated) user.heather:delta:2.0.0 user.heather:delta:1.5.0-SNAPSHOT " +
-				"user.heather:draft:0.1.0-SNAPSHOT user.heather:old:1.0.0"},
+		// Deprecated versions are left out: epsilon falls back to 1.0.0.
+		{"default", IndexQuery{}, gamma + alpha + delta + draft + eps0 + old},
+		{"all", IndexQuery{All: true}, gamma + alpha + delta + delta1 + draft + eps0 + old},
+		{"tombstones", IndexQuery{Tombstones: true}, gamma + alpha + alpha0 + delta + draft + eps0 + old},
+		{"all with tombstones", IndexQuery{All: true, Tombstones: true}, gamma + alpha + alpha0 + delta + delta1 + draft + eps0 + old},
+		{"deprecated", IndexQuery{Status: "deprecated"}, beta + eps1},
+		{"any status", IndexQuery{Status: "any"}, gamma + alpha + beta + delta + draft + eps1 + old},
+		{"any status, all", IndexQuery{Status: "any", All: true}, gamma + alpha + beta + delta + delta1 + draft + eps1 + eps0 + old},
+		{"group subtree", IndexQuery{GroupID: "finance.*"}, gamma},
+		{"artifact glob", IndexQuery{ArtifactID: "al*", Tombstones: true}, alpha + alpha0},
+		{"kind", IndexQuery{Kind: []string{"text"}, ArtifactID: "d*"}, delta + draft},
+		{"text", IndexQuery{Text: "delta"}, delta},
+		// The text only an older SNAPSHOT has is not current.
+		{"text on an old version", IndexQuery{Text: "backport"}, ""},
+		{"text on an old version, all", IndexQuery{Text: "backport", All: true}, delta1},
+		{"text and tombstones", IndexQuery{Text: "alpha", Tombstones: true}, alpha},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := e.index("heather", tt.q)
-			if g := userIndex(got); g != tt.want {
-				t.Fatalf("got  %q\nwant %q", g, tt.want)
+			if g, w := userIndex(got), strings.TrimSpace(tt.want); g != w {
+				t.Fatalf("got  %q\nwant %q", g, w)
 			}
 		})
 	}

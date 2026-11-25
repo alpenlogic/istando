@@ -94,7 +94,7 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 		return nil, invalid(err.Error(), nil)
 	}
 	db := s.st.DB
-	where, args, err := s.filters(ctx, db, q, pat)
+	where, args, err := s.filters(ctx, db, q, pat, false)
 	if err != nil {
 		return nil, err
 	}
@@ -183,8 +183,9 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 	return res, nil
 }
 
-// filters turns the level 1 filters into SQL.
-func (s *Service) filters(ctx context.Context, q querier, qu Query, pat version.Pattern) (where []string, args []any, err error) {
+// filters turns the level 1 filters into SQL. With tombstones, purged
+// versions match whatever the status filter (Index only).
+func (s *Service) filters(ctx context.Context, q querier, qu Query, pat version.Pattern, tombstones bool) (where []string, args []any, err error) {
 	where = []string{"1=1"}
 	if g := qu.GroupID; g != "" {
 		if !groupQueryRE.MatchString(g) {
@@ -244,14 +245,20 @@ func (s *Service) filters(ctx context.Context, q querier, qu Query, pat version.
 	} else {
 		where = append(where, `v.state = 'release'`)
 	}
+	purged := ""
+	if tombstones {
+		purged = ` OR v.status = 'purged'`
+	}
 	switch st := qu.Status; st {
 	case "", "active":
-		where = append(where, `v.status = 'active'`)
+		where = append(where, `(v.status = 'active'`+purged+`)`)
 	case "deprecated", "yanked":
-		where = append(where, `v.status = ?`)
+		where = append(where, `(v.status = ?`+purged+`)`)
 		args = append(args, st)
 	case "any":
-		where = append(where, `v.status <> 'purged'`)
+		if !tombstones {
+			where = append(where, `v.status <> 'purged'`)
+		}
 	default:
 		return nil, nil, invalid(fmt.Sprintf("status %q: want active, deprecated, yanked or any", st), nil)
 	}

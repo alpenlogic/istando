@@ -96,10 +96,16 @@ var tools = []*tool{
 	{
 		name:  "get_index",
 		hints: readOnly,
-		desc: "List everything you can see as coordinate, name and summary. By default each artifact gives its newest release, " +
-			"plus its newest SNAPSHOT only when that is newer. Status appears only when not active.",
+		desc: "List what you can see as coordinate, name and summary; filters are optional and combine with AND. " +
+			"By default each artifact gives its newest active release, plus its newest SNAPSHOT only when that is newer. " +
+			"Deprecated and yanked versions appear only when status asks for them.",
 		schema: obj(nil, map[string]any{
-			"all":        boolean("Every version that isn't a tombstone, not just the current ones."),
+			"groupId":    str("Exact group, or a subtree: finance.*"),
+			"artifactId": str("Exact, or a glob with *."),
+			"kind":       strs("Kind names, any of."),
+			"text":       str("Words that must all appear in the coordinate, summary or the kind's searchable fields."),
+			"status":     enum("Default active.", "active", "deprecated", "yanked", "any"),
+			"all":        boolean("Every matching version, not just the current ones."),
 			"tombstones": boolean("Also list purged versions (tombstones)."),
 			"limit":      integer("Default 500, at most 1000."),
 			"cursor":     str("From a previous result's next."),

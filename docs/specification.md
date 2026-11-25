@@ -598,10 +598,12 @@ still decide what each caller may do.
 prefix: clients already namespace by server name (Claude Code shows
 `mcp__istando__search`), and dots are not portable in tool names.
 - `search`, `get`, `resolve`, `list_kinds`.
-- `get_index`: coordinate, name and summary of everything the caller
-  can see. By default each artifact's newest release, plus its newest
-  SNAPSHOT when that is newer; `all` lists every version that isn't a
-  tombstone, and `tombstones` adds the tombstones.
+- `get_index`: coordinate, name and summary of what the caller can
+  see, filtered by group, artifact, kind, text and status. By default
+  each artifact's newest active release, plus its newest SNAPSHOT when
+  that is newer; deprecated and yanked versions only when `status` asks
+  for them. `all` lists every matching version, and `tombstones` adds
+  the tombstones.
 - `create_snapshot`, `update_snapshot` (base revision
   required), `delete_snapshot`.
 - `promote` (`closure`; returns "needs user" for kinds agents can't

@@ -232,12 +232,17 @@ type Results struct {
 }
 
 // IndexQuery asks for the index: by default each artifact's newest
-// release, plus its newest SNAPSHOT when that is newer.
+// active release, plus its newest SNAPSHOT when that is newer.
 type IndexQuery struct {
-	All        bool   `json:"all,omitempty"`
-	Tombstones bool   `json:"tombstones,omitempty"`
-	Limit      int    `json:"limit,omitempty"`
-	Cursor     string `json:"cursor,omitempty"`
+	GroupID    string   `json:"groupId,omitempty"`
+	ArtifactID string   `json:"artifactId,omitempty"`
+	Kind       []string `json:"kind,omitempty"`
+	Text       string   `json:"text,omitempty"`
+	Status     string   `json:"status,omitempty"`
+	All        bool     `json:"all,omitempty"`
+	Tombstones bool     `json:"tombstones,omitempty"`
+	Limit      int      `json:"limit,omitempty"`
+	Cursor     string   `json:"cursor,omitempty"`
 }
 
 // IndexEntry is one line of the index. Status is empty when active.
