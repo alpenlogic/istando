@@ -103,6 +103,12 @@ func (c *Client) Search(ctx context.Context, q Query) (*Results, error) {
 	return out, c.do(ctx, http.MethodPost, "/v1/search", nil, q, out)
 }
 
+// Index is istando.get_index.
+func (c *Client) Index(ctx context.Context, q IndexQuery) (*Index, error) {
+	out := &Index{}
+	return out, c.do(ctx, http.MethodPost, "/v1/index", nil, q, out)
+}
+
 // Get is istando.get; depth 0 means the server's default.
 func (c *Client) Get(ctx context.Context, coord string, depth int) (*Entry, error) {
 	var q url.Values

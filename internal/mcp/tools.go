@@ -94,6 +94,25 @@ var tools = []*tool{
 		},
 	},
 	{
+		name:  "get_index",
+		hints: readOnly,
+		desc: "List everything you can see as coordinate, name and summary. By default each artifact gives its newest release, " +
+			"plus its newest SNAPSHOT only when that is newer. Status appears only when not active.",
+		schema: obj(nil, map[string]any{
+			"all":        boolean("Every version that isn't a tombstone, not just the current ones."),
+			"tombstones": boolean("Also list purged versions (tombstones)."),
+			"limit":      integer("Default 500, at most 1000."),
+			"cursor":     str("From a previous result's next."),
+		}),
+		run: func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error) {
+			var q api.IndexQuery
+			if err := decode(args, &q); err != nil {
+				return nil, err
+			}
+			return c.Index(ctx, q)
+		},
+	},
+	{
 		name:  "get",
 		hints: readOnly,
 		desc:  "Read one entry with its neighborhood. coord may be exact, floating (g:a:1.x, the newest usable release in major 1) or an artifact (g:a).",

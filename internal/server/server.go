@@ -37,6 +37,7 @@ func New(svc *registry.Service, ping func(context.Context) error, log *slog.Logg
 	s.mux.HandleFunc("GET /v1/health", s.health)
 	s.route("GET /v1/kinds", s.listKinds)
 	s.route("POST /v1/search", s.search)
+	s.route("POST /v1/index", s.index)
 	s.route("POST /v1/entries", s.create)
 	s.route("GET /v1/entries/{coord}", s.get)
 	s.route("PUT /v1/entries/{coord}", s.update)
@@ -202,6 +203,22 @@ func (s *Server) search(r *http.Request, p *registry.Principal) (int, any, error
 	out := &api.Results{Hits: []api.Hit{}, Next: res.Next}
 	for _, h := range res.Hits {
 		out.Hits = append(out.Hits, api.Hit(h))
+	}
+	return http.StatusOK, out, nil
+}
+
+func (s *Server) index(r *http.Request, p *registry.Principal) (int, any, error) {
+	var q api.IndexQuery
+	if err := decode(r, &q); err != nil {
+		return 0, nil, err
+	}
+	res, err := s.svc.Index(r.Context(), p, registry.IndexQuery(q))
+	if err != nil {
+		return 0, nil, err
+	}
+	out := &api.Index{Entries: []api.IndexEntry{}, Next: res.Next}
+	for _, e := range res.Entries {
+		out.Entries = append(out.Entries, api.IndexEntry(e))
 	}
 	return http.StatusOK, out, nil
 }

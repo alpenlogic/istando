@@ -6,6 +6,7 @@
 //	GET    /v1/health                         liveness (no token)
 //	GET    /v1/kinds                          istando.list_kinds
 //	POST   /v1/search                Query    istando.search
+//	POST   /v1/index                 IndexQuery istando.get_index
 //	POST   /v1/entries               Write    istando.create_snapshot
 //	GET    /v1/entries/{coord}?depth=N        istando.get
 //	PUT    /v1/entries/{coord}       Update   istando.update_snapshot
@@ -228,6 +229,29 @@ type Hit struct {
 type Results struct {
 	Hits []Hit  `json:"hits"`
 	Next string `json:"next,omitempty"`
+}
+
+// IndexQuery asks for the index: by default each artifact's newest
+// release, plus its newest SNAPSHOT when that is newer.
+type IndexQuery struct {
+	All        bool   `json:"all,omitempty"`
+	Tombstones bool   `json:"tombstones,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
+	Cursor     string `json:"cursor,omitempty"`
+}
+
+// IndexEntry is one line of the index. Status is empty when active.
+type IndexEntry struct {
+	Coord   string `json:"coord"`
+	Name    string `json:"name"`
+	Summary string `json:"summary,omitempty"`
+	Status  string `json:"status,omitempty"`
+}
+
+// Index is a page of the index; Next is empty on the last page.
+type Index struct {
+	Entries []IndexEntry `json:"entries"`
+	Next    string       `json:"next,omitempty"`
 }
 
 // Entry is a stored version as the caller sees it, with its provenance

@@ -138,8 +138,8 @@ in its client, for example in Claude Code:
 claude mcp add istando -- "$PWD/bin/istando-mcp" -server http://127.0.0.1:8740 -token-file "$PWD/agent.token"
 ```
 
-The tools are `search`, `get`, `resolve`, `list_kinds`, `create_snapshot`,
-`update_snapshot`, `delete_snapshot`, `promote`, `deprecate`, `yank`,
+The tools are `search`, `get_index`, `get`, `resolve`, `list_kinds`,
+`create_snapshot`, `update_snapshot`, `delete_snapshot`, `promote`, `deprecate`, `yank`,
 `unyank`, `tag`, `untag`, `relate` and `unrelate`.
 
 An agent never releases anything on its own. When it asks, it gets back

@@ -409,6 +409,11 @@ func sortByRelevance(cands []*candidate) {
 // results by one; the cursor is an offset.
 func queryHash(q Query) string {
 	q.Cursor = ""
+	return hashOf(q)
+}
+
+// hashOf is a short hash of a query's JSON, its cursor already cleared.
+func hashOf(q any) string {
 	b, _ := json.Marshal(q)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:6])

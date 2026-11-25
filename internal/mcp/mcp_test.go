@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,7 +130,7 @@ func TestProtocol(t *testing.T) {
 			t.Fatalf("%s schema: %v", tl.Name, tl.InputSchema)
 		}
 	}
-	want := "search get resolve list_kinds create_snapshot update_snapshot delete_snapshot promote deprecate yank unyank tag untag relate unrelate"
+	want := "search get_index get resolve list_kinds create_snapshot update_snapshot delete_snapshot promote deprecate yank unyank tag untag relate unrelate"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("tools: %v", names)
 	}
@@ -154,6 +155,7 @@ func TestTools(t *testing.T) {
 		callLine(5, "promote", map[string]any{"coord": "user.heather:notes:1.0.0-SNAPSHOT"}),
 		callLine(6, "get", map[string]any{"coord": "user.heather:notes:1.0.0-SNAPSHOT", "depht": 2}),
 		callLine(7, "get", map[string]any{"coord": "user.heather:missing:1.0.0"}),
+		callLine(8, "get_index", map[string]any{"all": true}),
 	)
 	text := func(i int) string { return r[i].Result.Content[0].Text }
 	for i := 0; i < 4; i++ {
@@ -175,6 +177,11 @@ func TestTools(t *testing.T) {
 	}
 	if !r[6].Result.IsError || !strings.Contains(text(6), `"not-found"`) {
 		t.Fatalf("missing: %s", text(6))
+	}
+	var idx api.Index
+	if err := json.Unmarshal([]byte(text(7)), &idx); err != nil || r[7].Result.IsError ||
+		!slices.Contains(idx.Entries, api.IndexEntry{Coord: "user.heather:notes:1.0.0-SNAPSHOT", Name: "notes", Summary: "Notes."}) {
+		t.Fatalf("get_index: %v %s", err, text(7))
 	}
 }
 
