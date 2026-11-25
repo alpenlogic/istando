@@ -78,20 +78,24 @@ var (
 		`|[a-z0-9-]+\.webhook\.office\.com/webhookb2/[A-Za-z0-9@/_-]{16,}` +
 		`|hooks\.zapier\.com/hooks/catch/[0-9]+/[A-Za-z0-9]+` +
 		`|chat\.googleapis\.com/v1/spaces/[A-Za-z0-9_-]+/messages\?[^\s"']*key=[A-Za-z0-9_-]{16,})`)
-	pemRE        = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
-	urlPassRE    = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:([^\s/@]+)@`)
-	hexRE        = regexp.MustCompile(`^[0-9a-fA-F]+$`)
-	hexLabelRE   = regexp.MustCompile(`(?i)(sha-?(1|224|256|384|512)?|md5|digest|checksum|commit|hash|rev(ision)?)[\s:=#"'-]*$`)
-	jwtRE        = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})`)
-	assignRE     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)["']?\s*[:=]\s*("[^"\s]{4,}"|'[^'\s]{4,}'|[^\s"',;{}\[\]]{4,})`)
-	secretKeyRE  = regexp.MustCompile(`(?i)^(password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)$`)
-	tokenRE      = regexp.MustCompile(`[A-Za-z0-9+/=_-]{32,}`)
-	plainSegRE   = regexp.MustCompile(`^(?:[a-z0-9._-]*|[A-Z0-9._-]*|[A-Z][a-z0-9]*|\{[A-Za-z0-9_]+\})$`)
-	uuidRE       = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	secretRefRE  = regexp.MustCompile(`secret://[a-z0-9][a-z0-9/_-]*`)
+	pemRE       = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
+	urlPassRE   = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:([^\s/@]+)@`)
+	hexRE       = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+	hexLabelRE  = regexp.MustCompile(`(?i)(sha-?(1|224|256|384|512)?|md5|digest|checksum|commit|hash|rev(ision)?)[\s:=#"'-]*$`)
+	jwtRE       = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})`)
+	assignRE    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)["']?\s*[:=]\s*("[^"\s]{4,}"|'[^'\s]{4,}'|[^\s"',;{}\[\]]{4,})`)
+	secretKeyRE = regexp.MustCompile(`(?i)^(password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)$`)
+	tokenRE     = regexp.MustCompile(`[A-Za-z0-9+/=_-]{32,}`)
+	plainSegRE  = regexp.MustCompile(`^(?:[a-z0-9._-]*|[A-Z0-9._-]*|[A-Z][a-z0-9]*|\{[A-Za-z0-9_]+\})$`)
+	uuidRE      = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	// References to a secret held elsewhere: secret://engine/path#field,
+	// also 1Password op:// and vault://, with <placeholders> allowed. No
+	// ':' or '@' after the scheme, so a password in a URL is still found.
+	secretRefRE  = regexp.MustCompile(`(?:secret|vault|op)://[A-Za-z0-9<{$][^\s"'` + "`" + `(),;:@]*`)
 	digitsRE     = regexp.MustCompile(`[0-9]+`)
 	groupedPanRE = regexp.MustCompile(`[0-9]{4}(?:[ .-][0-9]{4}){2,3}(?:[ .-][0-9]{1,3})?`)
 	amexPanRE    = regexp.MustCompile(`[0-9]{4}[ .-][0-9]{6}[ .-][0-9]{4,5}`) // 4-6-5 and 4-6-4
+	envRefRE     = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`)
 	timeFieldRE  = regexp.MustCompile(`(At|_at|_ms|Ms)$|^epoch|^Epoch`)
 )
 
@@ -100,6 +104,8 @@ var (
 var placeholders = map[string]bool{
 	"true": true, "false": true, "null": true, "none": true, "string": true,
 	"required": true, "optional": true, "redacted": true,
+	"changeme": true, "change-me": true, "changeit": true, "example": true,
+	"placeholder": true, "your-api-key": true, "your_api_key": true,
 }
 
 // hashFields hold MACs or digests: high entropy by design.
@@ -150,7 +156,20 @@ func Text(path, s string) []Hit {
 	last := lastSegment(path)
 	// Blank secret:// references (keeping offsets): they name a secret
 	// held elsewhere and are never a hit.
-	s = secretRefRE.ReplaceAllStringFunc(s, func(r string) string { return strings.Repeat(" ", len(r)) })
+	// A reference followed by ':' or '@' is a URL with credentials in it,
+	// left for the URL rule.
+	if refs := secretRefRE.FindAllStringIndex(s, -1); refs != nil {
+		b := []byte(s)
+		for _, m := range refs {
+			if m[1] < len(s) && (s[m[1]] == ':' || s[m[1]] == '@') {
+				continue
+			}
+			for i := m[0]; i < m[1]; i++ {
+				b[i] = ' '
+			}
+		}
+		s = string(b)
+	}
 
 	for _, m := range prefixRE.FindAllStringSubmatchIndex(s, -1) {
 		add("secret.prefix", m[2], m[3])
@@ -239,8 +258,12 @@ func placeholder(v string) bool {
 	lv := strings.ToLower(v)
 	switch {
 	case placeholders[lv],
-		strings.HasPrefix(v, "secret://"),
-		strings.HasPrefix(v, "${"), strings.HasPrefix(v, "$("), strings.HasPrefix(v, "{{"),
+		// A reference to a secret held elsewhere.
+		strings.HasPrefix(v, "secret://"), strings.HasPrefix(v, "vault://"), strings.HasPrefix(v, "op://"),
+		strings.HasPrefix(lv, "env:"), strings.HasPrefix(lv, "file:"),
+		// Something that fetches it: $VAR, ${VAR}, $(cmd), `cmd`, a template.
+		envRefRE.MatchString(v), strings.HasPrefix(v, "${"), strings.HasPrefix(v, "$("),
+		strings.HasPrefix(v, "`"), strings.HasPrefix(v, "{{"),
 		strings.HasPrefix(v, "<"), strings.HasPrefix(v, "%"),
 		strings.Trim(lv, "*x.") == "":
 		return true

@@ -38,6 +38,21 @@ func TestText(t *testing.T) {
 		{"password assignment", "body", "db password=hunter2x now", []string{"secret.assignment"}},
 		{"quoted api key", "body", `api_key: "Q1w2E3r4"`, []string{"secret.assignment"}},
 		{"high entropy", "body", "token " + random40, []string{"secret.entropy"}},
+		// References to a secret, not values (discobot, the OpenBao skill).
+		{"secret ref with placeholder", "body", "point at a secret with a `secret://<principal>/massive#api_key` reference", nil},
+		{"secret ref with field", "body", "refer to secrets as secret://lori/massive#api_key", nil},
+		{"command substitution", "body", `MASSIVE_API_KEY="$(bao kv get -field=api_key <principal>/massive)" ./fetcher`, nil},
+		{"api key from a command", "body", "api_key=$(bao kv get -field=api_key lori/massive)", nil},
+		{"api key from a variable", "body", "api_key=$MASSIVE_KEY", nil},
+		{"api key from backticks", "body", "api_key: `bao kv get -field=api_key x`", nil},
+		{"stdin", "body", "pbpaste | bao kv put <principal>/gmail api_key=-", nil},
+		{"1password ref", "body", "password=op://vault/item/password", nil},
+		{"env ref", "body", "password=env:DB_PASS", nil},
+		{"dummy", "body", "password: changeme", nil},
+		// The literal values beside them are still found.
+		{"literal beside a ref", "body", "secret://lori/massive#api_key and api_key=Q1w2E3r4t5", []string{"secret.assignment"}},
+		{"password in a vault url", "body", "vault://admin:Tr0ub4dor3xyz@vault.internal/x", []string{"secret.url"}},
+		{"dollar inside a literal", "body", "password=hunt$er2x", []string{"secret.assignment"}},
 		// Real-data false positives (discobot, Massive OpenAPI).
 		{"url path", "body",
 			"https://api.massive.com/v2/aggs/ticker/AAPL/range/1/day/2020-01-03/2020-01-10?cursor=x", nil},
