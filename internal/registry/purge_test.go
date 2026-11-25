@@ -92,6 +92,9 @@ func TestPurge(t *testing.T) {
 	wantCode(t, func() error { _, err := purge("heather", req, false); return err }(), CodeConflict)
 	_, err = e.svc.Create(e.ctx, heather, text("user.heather", "notes", "1.0.0-SNAPSHOT", "reuse"))
 	wantCode(t, err, CodeConflict)
+	if !strings.Contains(err.Error(), "was purged on") || !strings.Contains(err.Error(), "by heather") {
+		t.Fatalf("reuse message: %v", err)
+	}
 	wantCode(t, func() error {
 		_, err := purge("heather", PurgeRequest{Coord: "registry.kind:text:1.0.0", Reason: "x"}, false)
 		return err

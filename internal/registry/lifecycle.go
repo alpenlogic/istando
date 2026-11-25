@@ -134,12 +134,21 @@ func (s *Service) artifactFor(ctx context.Context, tx *sql.Tx, group, art, kind 
 	if have != kind {
 		return 0, invalid(fmt.Sprintf("%s:%s is a %s; an artifact's kind is fixed", group, art, have), nil)
 	}
+	// A purged version says so: there is nothing left to update.
 	var used int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM version WHERE artifact_pk = ? AND major = ? AND minor = ? AND patch = ?`,
-		pk, v.Major, v.Minor, v.Patch).Scan(&used); err != nil {
+	var purgedAt, purgedBy sql.NullString
+	if err := tx.QueryRowContext(ctx, `
+		SELECT count(*), max(v.purged_at), max(pp.name) FROM version v
+		LEFT JOIN principal pp ON pp.pk = v.purged_by_pk
+		WHERE v.artifact_pk = ? AND v.major = ? AND v.minor = ? AND v.patch = ?`,
+		pk, v.Major, v.Minor, v.Patch).Scan(&used, &purgedAt, &purgedBy); err != nil {
 		return 0, err
 	}
-	if used > 0 {
+	switch {
+	case purgedAt.Valid:
+		return 0, &Error{Code: CodeConflict, Msg: fmt.Sprintf("%s:%s:%d.%d.%d was purged on %s by %s, and a version number is never reused; pick a new number",
+			group, art, v.Major, v.Minor, v.Patch, purgedAt.String, purgedBy.String)}
+	case used > 0:
 		return 0, &Error{Code: CodeConflict, Msg: fmt.Sprintf("%s:%s already has version %d.%d.%d (as a SNAPSHOT or release); update it or pick a new number",
 			group, art, v.Major, v.Minor, v.Patch)}
 	}
