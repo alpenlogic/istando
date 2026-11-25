@@ -510,7 +510,7 @@ func (s *Service) SetStatus(ctx context.Context, p *Principal, coord, op, reason
 		if hits := scan.Text("reason", reason); len(hits) > 0 {
 			var issues []validate.Issue
 			for _, h := range hits {
-				issues = append(issues, validate.Issue{Layer: "3", Rule: "R3", Path: h.Path, Offset: h.Offset, Msg: h.Error()})
+				issues = append(issues, validate.Issue{Layer: "3", Rule: "R3", Path: h.Path, Offset: h.Offset, Msg: h.Message()})
 			}
 			return invalid("the reason is rejected", issues)
 		}

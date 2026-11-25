@@ -197,3 +197,33 @@ func TestSpanMAC(t *testing.T) {
 		t.Fatalf("span MACs %s %s", sa, sb)
 	}
 }
+
+// The refusal quotes the words around a hit, never the hit or another
+// token-like run beside it.
+func TestMessageContext(t *testing.T) {
+	second := "Zq8tR3vXk9Lm2Wp7"
+	for _, tt := range []struct {
+		text, want string
+	}{
+		{"line one\nexport DB password=hunter2x ./run now\nline three", `near "export DB password=[flagged] ./run now"`},
+		{"api_key=Q1w2E3r4t5 " + second, `near "api_key=[flagged] …"`},
+		{"a long preamble that is cut off here password=hunter2x and then a long tail that is cut", `near "off here password=[flagged] and then a long"`},
+	} {
+		hits := Text("body", tt.text)
+		if len(hits) != 1 {
+			t.Fatalf("%q: %d hits", tt.text, len(hits))
+		}
+		m := hits[0].Message()
+		if !strings.Contains(m, tt.want) {
+			t.Errorf("%q: message %s, want %s", tt.text, m, tt.want)
+		}
+		for _, secret := range []string{"hunter2x", "Q1w2E3r4t5", second} {
+			if strings.Contains(m, secret) {
+				t.Errorf("message leaks %s: %s", secret, m)
+			}
+		}
+		if strings.Contains(hits[0].Error(), "near") {
+			t.Errorf("Error, used in logs, carries context: %s", hits[0].Error())
+		}
+	}
+}

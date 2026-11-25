@@ -293,7 +293,7 @@ func (v *Validator) scanAll(e *Entry, body any, r *Result) {
 			continue
 		}
 		seen[key] = true
-		r.add(Issue{Layer: "3", Rule: "R3", Path: h.Path, Offset: h.Offset, Scanner: h.Rule, Msg: h.Error()})
+		r.add(Issue{Layer: "3", Rule: "R3", Path: h.Path, Offset: h.Offset, Scanner: h.Rule, Msg: h.Message()})
 		r.Hits = append(r.Hits, h)
 	}
 }

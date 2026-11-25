@@ -23,6 +23,18 @@ type Hit struct {
 	Path   string // field path, e.g. "metadata.notes" or "body"
 	Offset int    // character (not byte) offset of the span in the field
 	span   string // never exported, printed or logged
+	// The text around the span on its line, masked (see context). It goes
+	// only to the author, in the refusal; never into logs.
+	before, after string
+}
+
+// Message is Error plus the masked text around the span, for the author:
+// `near "export TOKEN=[flagged] ./run"`. Logs use Error, without it.
+func (h Hit) Message() string {
+	if h.before == "" && h.after == "" {
+		return h.Error()
+	}
+	return fmt.Sprintf("%s, near %q", h.Error(), h.before+"[flagged]"+h.after)
 }
 
 func (h Hit) Error() string {
@@ -141,8 +153,11 @@ func opaque(field string) bool {
 func Text(path, s string) []Hit {
 	var hits []Hit
 	var spans [][2]int // byte ranges already flagged
+	orig := s
 	add := func(rule string, start, end int) {
-		hits = append(hits, Hit{Rule: rule, Path: path, Offset: utf8.RuneCountInString(s[:start]), span: s[start:end]})
+		before, after := context(orig, start, end)
+		hits = append(hits, Hit{Rule: rule, Path: path, Offset: utf8.RuneCountInString(s[:start]), span: s[start:end],
+			before: before, after: after})
 		spans = append(spans, [2]int{start, end})
 	}
 	flagged := func(start, end int) bool {
@@ -212,6 +227,46 @@ func Text(path, s string) []Hit {
 	}
 	hits = append(hits, pans(s, timeFieldRE.MatchString(last), add)...)
 	return dedupe(hits)
+}
+
+// contextRunes is how much text a refusal shows on each side of a span.
+const contextRunes = 20
+
+// maskRE finds what is masked in the context: anything token-like of 12
+// or more characters, which a credential or its remainder would be.
+var maskRE = regexp.MustCompile(`[A-Za-z0-9+/=_.~-]{12,}`)
+
+// context returns up to contextRunes of s on each side of [start,end),
+// within the span's line. A token cut by the window is dropped rather
+// than shown in part, and long token-like runs are masked, so the context
+// never carries a credential: only the words around it.
+func context(s string, start, end int) (before, after string) {
+	b := s[:start]
+	if i := strings.LastIndexByte(b, '\n'); i >= 0 {
+		b = b[i+1:]
+	}
+	if r := []rune(b); len(r) > contextRunes {
+		b = string(r[len(r)-contextRunes:])
+		if i := strings.IndexAny(b, " \t"); i >= 0 {
+			b = b[i:] // drop the cut token
+		} else {
+			b = ""
+		}
+	}
+	a := s[end:]
+	if i := strings.IndexByte(a, '\n'); i >= 0 {
+		a = a[:i]
+	}
+	if r := []rune(a); len(r) > contextRunes {
+		a = string(r[:contextRunes])
+		if i := strings.LastIndexAny(a, " \t"); i >= 0 {
+			a = a[:i]
+		} else {
+			a = ""
+		}
+	}
+	mask := func(t string) string { return maskRE.ReplaceAllString(t, "…") }
+	return strings.TrimLeft(mask(b), " \t"), strings.TrimRight(mask(a), " \t")
 }
 
 // Value scans a decoded value (metadata, a parsed body) field by field.
