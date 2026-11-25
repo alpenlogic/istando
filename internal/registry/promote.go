@@ -584,50 +584,99 @@ func (s *Service) AllowScan(ctx context.Context, p *Principal, coord, path, rule
 	})
 }
 
+// Reindex brings every entry's search text up to date with its kind's
+// newest release, rewriting only the rows that changed. The server runs it
+// at start, so a change in what is indexed (whole bodies instead of the
+// first 2 KB, say) reaches entries written before it.
+func (s *Service) Reindex(ctx context.Context) (int, error) {
+	n := 0
+	err := s.st.Tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ka.group_id || ':' || ka.artifact_id FROM artifact a JOIN artifact ka ON ka.pk = a.kind_pk`)
+		if err != nil {
+			return err
+		}
+		var kinds []string
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				rows.Close()
+				return err
+			}
+			kinds = append(kinds, k)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, k := range kinds {
+			if _, _, err := kindRelease(ctx, tx, k); err != nil {
+				continue // an unreleased or yanked kind: nothing newer to index with
+			}
+			m, err := s.reindexKindCount(ctx, tx, k)
+			if err != nil {
+				return fmt.Errorf("reindex %s: %w", k, err)
+			}
+			n += m
+		}
+		return nil
+	})
+	return n, err
+}
+
+func (s *Service) reindexKind(ctx context.Context, tx *sql.Tx, kindCoord string) error {
+	_, err := s.reindexKindCount(ctx, tx, kindCoord)
+	return err
+}
+
 // reindexKind rewrites the searchable fields of every entry of a kind
 // with the kind's newest release, so a release that makes more fields
 // searchable (json 1.1.0's body, say) reaches entries written before it.
 // Searchable fields only steer text search; an entry's pinned kind
 // version still decides how it is validated.
-func (s *Service) reindexKind(ctx context.Context, tx *sql.Tx, kindCoord string) error {
+func (s *Service) reindexKindCount(ctx context.Context, tx *sql.Tx, kindCoord string) (int, error) {
 	pin, _, err := kindRelease(ctx, tx, kindCoord)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	k, err := s.kindDef(ctx, tx, pin)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	g, a, _, _ := splitCoord(kindCoord)
 	rows, err := tx.QueryContext(ctx, `SELECT `+rowCols+`
 		WHERE ka.group_id = ? AND ka.artifact_id = ? AND v.status <> 'purged'
 		  AND v.pk IN (SELECT version_pk FROM search_text)`, g, a)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var todo []*row
 	for rows.Next() {
 		r, err := scanRow(rows)
 		if err != nil {
 			rows.Close()
-			return err
+			return 0, err
 		}
 		todo = append(todo, r)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return 0, err
 	}
+	n := 0
 	for _, r := range todo {
 		e, err := entryOf(r)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE search_text SET fields = ? WHERE version_pk = ?`, nullString(searchFields(e, k)), r.pk); err != nil {
-			return err
+		res, err := tx.ExecContext(ctx, `UPDATE search_text SET fields = ? WHERE version_pk = ? AND fields IS NOT ?`,
+			nullString(searchFields(e, k)), r.pk, nullString(searchFields(e, k)))
+		if err != nil {
+			return 0, err
 		}
+		m, _ := res.RowsAffected()
+		n += int(m)
 	}
-	return nil
+	return n, nil
 }
 
 // needsOf is the NeedsUser behind an error viaApproval accepted.

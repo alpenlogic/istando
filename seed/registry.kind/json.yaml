@@ -13,7 +13,7 @@ metadataSchema:
       description: When set, the body is validated against this schema on every write.
       $ref: "registry:envelope:1.0.0#/$defs/versionRef"
 indexed: []
-# 1.1.0: the body is text-searchable (its first 2 KB, like other kinds).
+# 1.1.0: the body is text-searchable, like other kinds.
 searchable: [body]
 refFields:
   - { path: schemaRef, relation: validated-by, ref: version, targetKinds: ["registry.kind:schema"] }

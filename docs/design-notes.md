@@ -118,7 +118,7 @@ the level 1 filters on the same version rows.
     - agent and skill `description`;
     - service tool `name` and `description`;
     - model `capabilities`;
-    - task directions (first 2 KiB of the body);
+    - task directions (the whole body);
     - prompt and policy summaries.
 - These are the fields written to help agents choose, so text search
   doubles as search by purpose.

@@ -787,3 +787,31 @@ func TestResolveWarnsOnSnapshotDeps(t *testing.T) {
 		t.Fatalf("warnings: %v", res.Warnings)
 	}
 }
+
+// Search sees the whole body, and Reindex is idempotent.
+func TestWholeBodySearch(t *testing.T) {
+	e := newEnv(t, true)
+	body := "providers:\n" + strings.Repeat("  - filler entry for padding\n", 100) + "  - IEX volume\n"
+	out := e.create("heather", Write{GroupID: "user.heather", ArtifactID: "providers", Version: "1.0.0-SNAPSHOT", Kind: "yaml",
+		Summary: "Providers.", Body: []byte(body)})
+	if len(body) < 2500 {
+		t.Fatal("body too short to test")
+	}
+	if got := e.search("heather", Query{Text: "IEX volume", IncludeSnapshots: true}); strings.Join(got, " ") != out.Coord {
+		t.Fatalf("search: %v", got)
+	}
+	// Simulate rows indexed by an older build, then reindex.
+	if _, err := e.svc.st.DB.Exec(`UPDATE search_text SET fields = substr(fields, 1, 2048)`); err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.svc.Reindex(e.ctx)
+	if err != nil || n == 0 {
+		t.Fatalf("reindex: %d %v", n, err)
+	}
+	if n, err := e.svc.Reindex(e.ctx); err != nil || n != 0 {
+		t.Fatalf("second reindex rewrote %d rows: %v", n, err)
+	}
+	if got := e.search("heather", Query{Text: "IEX", IncludeSnapshots: true}); strings.Join(got, " ") != out.Coord {
+		t.Fatalf("after reindex: %v", got)
+	}
+}

@@ -106,6 +106,11 @@ func run() error {
 		slog.Warn("seed text differs from a promoted entry; left unchanged", "coord", c)
 	}
 	svc := registry.New(st, keys, sd.Envelope, seed.ReservedKinds)
+	if n, err := svc.Reindex(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		slog.Info("search text reindexed", "versions", n)
+	}
 	if *approveHelper != "" {
 		if _, err := os.Stat(*approveHelper); err != nil {
 			return fmt.Errorf("-approve-helper: %w", err)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"istando.dev/internal/canon"
 	"istando.dev/internal/validate"
@@ -644,37 +643,21 @@ func resolveDangling(ctx context.Context, tx *sql.Tx, group, art string, v versi
 	return err
 }
 
-// searchBodyBytes is how much of a body text search sees: directions and
-// descriptions come first, and full-content search is not planned
-// (DESIGN section 4).
-const searchBodyBytes = 2048
-
 // searchFields is the text search sees beyond coordinate and summary: the
-// kind's searchable fields. "body" means the start of the body, for text
-// content.
+// kind's searchable fields. "body" means the whole body, for text content
+// (bodies are bounded by the kind's maxBodyBytes).
 func searchFields(e *validate.Entry, k *validate.Kind) string {
 	var parts []string
 	for _, f := range k.Searchable {
 		if f == "body" {
 			if textual(e.ContentType) {
-				parts = append(parts, prefix(e.Body, searchBodyBytes))
+				parts = append(parts, string(e.Body))
 			}
 			continue
 		}
 		parts = append(parts, validate.FieldText(e.Metadata, f)...)
 	}
 	return strings.Join(parts, "\n")
-}
-
-// prefix returns at most n bytes of b, cut at a character boundary.
-func prefix(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
-	}
-	for n > 0 && !utf8.RuneStart(b[n]) {
-		n--
-	}
-	return string(b[:n])
 }
 
 func textual(ct string) bool {
