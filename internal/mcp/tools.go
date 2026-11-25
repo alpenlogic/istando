@@ -69,7 +69,7 @@ var tools = []*tool{
 	{
 		name:  "search",
 		hints: readOnly,
-		desc:  "Search entries you can see. Every filter is optional; they combine with AND. By default each artifact gives its newest active release, plus its newest SNAPSHOT only when that is newer; set all for every version that is not yanked, latest for just the highest one, and status to pick another status. For a quick list of what exists, use get_index.",
+		desc:  "Search entries you can see. Every filter is optional; they combine with AND. By default each artifact gives its newest active release, plus its newest SNAPSHOT only when that is newer. That is your choice: the release is stable; the SNAPSHOT is the latest work and can still change. Use one of these. all lists every version that is not yanked, for editing the registry, not for choosing what to use; latest keeps just the highest; status picks another status. For a quick list of what exists, use get_index.",
 		schema: obj(nil, map[string]any{
 			"groupId":        str("Exact group, or a subtree: finance.*"),
 			"artifactId":     str("Exact, or a glob with *."),
@@ -99,7 +99,7 @@ var tools = []*tool{
 		name:  "get_index",
 		hints: readOnly,
 		desc: "List what you can see as coordinate, name and summary; filters are optional and combine with AND. " +
-			"By default each artifact gives its newest active release, plus its newest SNAPSHOT only when that is newer. " +
+			"By default each artifact gives its newest active release, plus its newest SNAPSHOT only when that is newer: use the release for stable, the SNAPSHOT for the latest, which can still change. " +
 			"Deprecated and yanked versions appear only when status asks for them.",
 		schema: obj(nil, map[string]any{
 			"groupId":    str("Exact group, or a subtree: finance.*"),

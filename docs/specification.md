@@ -430,7 +430,10 @@ column says whether an agent may even prepare that request.
 - **Consumers should run only RELEASEs** of executable kinds.
 - **Search returns the current versions by default:** each artifact's
   newest release, plus its newest SNAPSHOT only when that is newer.
-  `all` returns every version that is not yanked or purged. `get` on
+  That is the consumer's choice: the RELEASE is stable, the SNAPSHOT is
+  the latest and can still change. `all` returns every version that is
+  not yanked or purged; it is for the people and coding agents who edit
+  the registry, not for choosing what to use. `get` on
   `g:a` or a floating version resolves to RELEASEs only.
 - **Every entry is returned with provenance:** author, promoter, release
   date.
