@@ -67,7 +67,7 @@ var tools = []*tool{
 	{
 		name:  "search",
 		hints: readOnly,
-		desc:  "Search entries you can see. Every filter is optional; they combine with AND. Returns the newest active release per artifact unless you widen it.",
+		desc:  "Search entries you can see. Every filter is optional; they combine with AND. Returns every matching active release; set latest for one version per artifact, includeSnapshots and status to widen it. For a quick list of what exists, use get_index.",
 		schema: obj(nil, map[string]any{
 			"groupId":          str("Exact group, or a subtree: finance.*"),
 			"artifactId":       str("Exact, or a glob with *."),
