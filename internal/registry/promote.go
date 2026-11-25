@@ -66,7 +66,11 @@ func versionTags(ctx context.Context, q querier, vpk int64) ([]string, error) {
 // agentDirect lets an agent act directly where it may request (status
 // changes, which are reversible).
 func mayPromote(ctx context.Context, q querier, p *Principal, r *row, k *validate.Kind, action string, agentDirect bool) (needs int, err error) {
-	if k.MinRole == "generator" {
+	md, err := r.meta()
+	if err != nil {
+		return 0, err
+	}
+	if k.MinRole == "generator" || generatedBy(md) != "" {
 		if p.Type == System && p.has("generate:"+k.Name) {
 			return 0, nil
 		}
@@ -310,6 +314,11 @@ func (s *Service) Bootstrap(ctx context.Context, p *Principal) (released []strin
 				return fmt.Errorf("bootstrap %s: %w", r.coord(), err)
 			}
 			released = append(released, pr.Coord)
+			if r.group == validate.KindGroup && r.art != "kind" && r.art != "relation" {
+				if err := s.reindexKind(ctx, tx, r.group+":"+r.art); err != nil {
+					return fmt.Errorf("bootstrap %s: reindex: %w", r.coord(), err)
+				}
+			}
 		}
 		return audit(ctx, tx, p.PK, nil, "bootstrap", "registry", map[string]any{"released": len(released)})
 	})
@@ -538,4 +547,50 @@ func (s *Service) AllowScan(ctx context.Context, p *Principal, coord, path, rule
 		}
 		return audit(ctx, tx, p.PK, nil, "scan.allow", coord, map[string]any{"path": path, "rule": rule, "macKeyId": keyID})
 	})
+}
+
+// reindexKind rewrites the searchable fields of every entry of a kind
+// with the kind's newest release, so a release that makes more fields
+// searchable (json 1.1.0's body, say) reaches entries written before it.
+// Searchable fields only steer text search; an entry's pinned kind
+// version still decides how it is validated.
+func (s *Service) reindexKind(ctx context.Context, tx *sql.Tx, kindCoord string) error {
+	pin, _, err := kindRelease(ctx, tx, kindCoord)
+	if err != nil {
+		return err
+	}
+	k, err := s.kindDef(ctx, tx, pin)
+	if err != nil {
+		return err
+	}
+	g, a, _, _ := splitCoord(kindCoord)
+	rows, err := tx.QueryContext(ctx, `SELECT `+rowCols+`
+		WHERE ka.group_id = ? AND ka.artifact_id = ? AND v.status <> 'purged'
+		  AND v.pk IN (SELECT version_pk FROM search_text)`, g, a)
+	if err != nil {
+		return err
+	}
+	var todo []*row
+	for rows.Next() {
+		r, err := scanRow(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		todo = append(todo, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range todo {
+		e, err := entryOf(r)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE search_text SET fields = ? WHERE version_pk = ?`, nullString(searchFields(e, k)), r.pk); err != nil {
+			return err
+		}
+	}
+	return nil
 }

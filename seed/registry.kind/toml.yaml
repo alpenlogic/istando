@@ -1,14 +1,19 @@
 groupId: registry.kind
 artifactId: toml
-version: 1.0.0-SNAPSHOT
+version: 1.1.0-SNAPSHOT
 kind: registry.kind:kind
-summary: A generated TOML document, such as an OpenJarvis operator manifest; never hand-edited.
+summary: A TOML document - hand-written configuration (wrangler, codex, gradle version catalogs) or a generated file such as an OpenJarvis operator manifest.
 tags: [registry:reserved]
 contentType: application/toml
 reserved: true
 metadataSchema:
   type: object
-  required: [generatedFrom, generator]
+  additionalProperties: false
+  # Hand-written files set neither; a generated file sets both, and then
+  # only its generator may write or release it (rule T1).
+  dependentRequired:
+    generator: [generatedFrom]
+    generatedFrom: [generator]
   properties:
     generatedFrom:
       description: Entry this file was generated from, e.g. a task release.
@@ -20,11 +25,14 @@ metadataSchema:
       description: Consumer, e.g. openjarvis.
       type: string
 indexed: [target]
+searchable: [target, body]
 refFields:
   - { path: generatedFrom, relation: generated-from, ref: version }
 maxBodyBytes: 131072
 promotion:
-  minRole: generator
-  agentsMayPromote: false
-# Writes are accepted only from generators; istando.update_snapshot by a
-# person or agent is refused for this kind.
+  minRole: member
+  agentsMayPromote: true
+# 1.1.0: hand-written TOML is accepted from members, like json and yaml.
+# An entry whose metadata names a generator is a generated file: only a
+# system principal granted generate:toml writes, promotes or changes the
+# status of it (rule T1), so hand edits can't pass for generated output.

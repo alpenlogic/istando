@@ -302,6 +302,8 @@ type Entry struct {
 	// Neighbors lists edges, not distinct entries.
 	Neighbors []Neighbor `json:"neighbors,omitempty"`
 	Truncated bool       `json:"truncated,omitempty"`
+	// Problems, on a SNAPSHOT: what fails or warns if checked now.
+	Problems []Issue `json:"problems,omitempty"`
 }
 
 // Neighbor is an entry one or more edges away.

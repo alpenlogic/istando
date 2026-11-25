@@ -68,6 +68,9 @@ func (s *Service) Create(ctx context.Context, p *Principal, w Write) (*Written, 
 		if err != nil {
 			return err
 		}
+		if err := mayWriteGenerated(p, w.GroupID, k, e.Metadata); err != nil {
+			return err
+		}
 		res, err := s.check(ctx, tx, p, e, k, 0, validate.Write)
 		if err != nil {
 			return err
@@ -190,6 +193,18 @@ func (s *Service) Update(ctx context.Context, p *Principal, coord string, baseRe
 		if err != nil {
 			return err
 		}
+		// A generated file stays its generator's: neither the new nor
+		// the stored revision may name a generator unless p is it.
+		old, err := r.meta()
+		if err != nil {
+			return err
+		}
+		if err := mayWriteGenerated(p, r.group, k, e.Metadata); err != nil {
+			return err
+		}
+		if err := mayWriteGenerated(p, r.group, k, old); err != nil {
+			return err
+		}
 		res, err := s.check(ctx, tx, p, e, k, r.pk, validate.Write)
 		if err != nil {
 			return err
@@ -259,6 +274,28 @@ func entryOf(r *row) (*validate.Entry, error) {
 	}
 	return &validate.Entry{GroupID: r.group, ArtifactID: r.art, Version: r.v, Kind: r.kind,
 		Summary: r.summary.String, Metadata: md, ContentType: r.contentType.String, Body: r.content}, nil
+}
+
+// generatedBy is the generator an entry's metadata names, if any: such an
+// entry is a generated file (rule T1), whatever its kind's minRole.
+func generatedBy(md map[string]any) string {
+	g, _ := md["generator"].(string)
+	return strings.TrimSpace(g)
+}
+
+// mayWriteGenerated is rule T1 for one entry: a generated file (its
+// metadata names a generator) is written only by a system principal
+// granted generate:<kind> in the group, so hand edits can't pass for
+// generated output. Kinds whose minRole is generator already require it.
+func mayWriteGenerated(p *Principal, group string, k *validate.Kind, md map[string]any) error {
+	if k.MinRole == "generator" || generatedBy(md) == "" {
+		return nil
+	}
+	covered, _ := p.writesIn(group)
+	if p.Type != System || !p.has("generate:"+k.Name) || !covered {
+		return &Error{Code: CodeForbidden, Msg: fmt.Sprintf("T1: this %s names a generator, so it is written only by a system principal granted generate:%s in %s; leave generator unset for a hand-written file", k.Name, k.Name, group)}
+	}
+	return nil
 }
 
 // mayWrite is the write half of rules R6 and T1.
@@ -337,7 +374,7 @@ func (s *Service) check(ctx context.Context, tx *sql.Tx, p *Principal, e *valida
 // dropAllowed removes R3 findings for spans an admin approved on this
 // version (scan_allow). A marker matches a hit on the same field and rule
 // whose span has the marker's MAC under the marker's own key.
-func (s *Service) dropAllowed(ctx context.Context, tx *sql.Tx, versionPK int64, res *validate.Result) error {
+func (s *Service) dropAllowed(ctx context.Context, tx querier, versionPK int64, res *validate.Result) error {
 	if versionPK == 0 || len(res.Hits) == 0 {
 		return nil
 	}

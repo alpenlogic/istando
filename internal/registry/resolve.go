@@ -175,6 +175,9 @@ func resolveOnce(ctx context.Context, v *viewer, root *row, opt ResolveOptions, 
 			if err := statusCheck(v, t, where, opt, res); err != nil {
 				return nil, nil, err
 			}
+			if t.state == "snapshot" {
+				res.Warnings = append(res.Warnings, where+" is a SNAPSHOT: it can still change")
+			}
 			c := choice{r: t, via: via}
 			rv := Resolved{Coord: t.coord(), Kind: t.kind, Status: t.status, Via: via, Field: e.field}
 			if floating {

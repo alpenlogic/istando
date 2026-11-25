@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"istando.dev/internal/validate"
 )
 
 // Entry is a stored version as a caller sees it, with its provenance and
@@ -39,6 +41,11 @@ type Entry struct {
 	// Truncated is set when the neighborhood hit MaxEdgesPerList or
 	// MaxNeighbors; search finds the rest.
 	Truncated bool
+	// Problems, on a SNAPSHOT, is what fails or warns if it is checked
+	// now: a schema or reference that appeared or changed since it was
+	// written can make a body that passed then fail now. Releases were
+	// checked when promoted and are fixed.
+	Problems []validate.Issue
 }
 
 // Neighbor is an entry one or more edges away.
@@ -134,8 +141,40 @@ func (s *Service) Get(ctx context.Context, p *Principal, coord string, opt GetOp
 	if e.Tags, err = v.tags(r.pk); err != nil {
 		return nil, err
 	}
-	e.Neighbors, e.Truncated, err = v.neighborhood(r, depth)
-	return e, err
+	if e.Neighbors, e.Truncated, err = v.neighborhood(r, depth); err != nil {
+		return nil, err
+	}
+	if r.state == "snapshot" {
+		if e.Problems, err = s.recheck(ctx, db, p, r, e.Tags); err != nil {
+			return nil, err
+		}
+	}
+	return e, nil
+}
+
+// recheck validates a stored SNAPSHOT again, as the reader sees the
+// registry, and returns every issue (as warnings: nothing is refused).
+func (s *Service) recheck(ctx context.Context, q querier, p *Principal, r *row, tags []string) ([]validate.Issue, error) {
+	en, err := entryOf(r)
+	if err != nil {
+		return nil, err
+	}
+	en.Tags = tags
+	k, err := s.kindDef(ctx, q, r.kindVersion.Int64)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.v.With(&reg{q: q, p: p, self: r.group + ":" + r.art}).Validate(ctx, en, k, validate.Write)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.dropAllowed(ctx, q, r.pk, res); err != nil {
+		return nil, err
+	}
+	for i := range res.Issues {
+		res.Issues[i].Warning = true
+	}
+	return res.Issues, nil
 }
 
 func newViewer(ctx context.Context, q querier, p *Principal) *viewer {

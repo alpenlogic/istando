@@ -45,7 +45,7 @@ func fromEntry(e *registry.Entry) *api.Entry {
 		StatusReason: e.StatusReason, ReplacedBy: e.ReplacedBy, Shared: e.Shared, Summary: e.Summary, Tags: e.Tags,
 		Metadata: e.Metadata, ContentType: e.ContentType, Body: string(e.Body), Rev: e.Rev, MAC: e.MAC,
 		Author: e.Author, Promoter: e.Promoter, ReleasedAt: e.ReleasedAt, PurgedBy: e.PurgedBy, PurgedAt: e.PurgedAt,
-		Truncated: e.Truncated}
+		Truncated: e.Truncated, Problems: fromIssues(e.Problems)}
 	for _, n := range e.Neighbors {
 		out.Neighbors = append(out.Neighbors, api.Neighbor(n))
 	}

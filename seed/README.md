@@ -27,7 +27,8 @@ Conventions:
 - Coordinates in references: `groupId:artifactId:version` (version-scoped)
   or `groupId:artifactId` (artifact-scoped).
 - Schemas use JSON Schema draft 2020-12, written in YAML and stored as JSON.
-- No TOML except the `toml` kind, which holds generated files only.
+- No TOML except the `toml` kind: hand-written config, or generated
+  files, which only their generator writes (rule T1).
 
 Open review questions are marked `# REVIEW:` inline.
 

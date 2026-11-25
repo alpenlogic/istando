@@ -411,16 +411,22 @@ column says whether an agent may even prepare that request.
 | Kinds | Who confirms | Agent may request |
 |---|---|---|
 | `kind`, `relation`, `agent`, `skill`, `task`, `workflow`, `prompt`, `policy`, `service`, `model`, `git` (agents **execute or follow** these, or they point at code) | maintainer of the owning group | **no** |
-| `schema`, `json`, `yaml`, `openapi`, `text`, `csv`, `dataset` (data and descriptions) | member | yes |
+| `schema`, `json`, `yaml`, `toml`, `openapi`, `text`, `csv`, `dataset` (data and descriptions) | member | yes |
 | added kinds (`registry.kind.added`) | an admin creates and promotes the kind itself; its entries follow the kind's own `promotion` | per the kind |
-| `toml` | a system principal with the `generate:toml` grant | (system only) |
+| generated files: any entry whose metadata names a `generator` (today, generated `toml`) | a system principal with the `generate:<kind>` grant, which alone also writes it (rule T1) | (system only) |
 
 - **Bootstrap:** a release must pin a released kind, and the seed loads
   kinds as SNAPSHOTs. A one-time, idempotent `istando bootstrap` (admin)
   releases the built-in kinds and relations: `registry.kind:kind` first
   (self-pinned), then the other kinds, then the relations. A promote that
   hits an unreleased kind fails, pointing at bootstrap. Kinds are never
-  released as a side effect of someone else's promote.
+  released as a side effect of someone else's promote. Bootstrap also
+  releases new versions of built-in kinds that the seed adds, and
+  re-indexes those kinds' entries for text search.
+- **get re-checks a SNAPSHOT.** It returns `problems`: what fails or
+  warns if the SNAPSHOT were written now, so a schema that appeared or
+  changed after the write shows up before promotion refuses it.
+  `resolve` warns for each SNAPSHOT dependency, since it can still change.
 - **Consumers should run only RELEASEs** of executable kinds.
 - **Search and get return RELEASEs by default.** SNAPSHOTs are opt-in.
 - **Every entry is returned with provenance:** author, promoter, release

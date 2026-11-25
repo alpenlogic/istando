@@ -1,6 +1,6 @@
 groupId: registry.kind
 artifactId: yaml
-version: 1.0.0-SNAPSHOT
+version: 1.1.0-SNAPSHOT
 kind: registry.kind:kind
 summary: A YAML document, optionally validated by a schema entry - configuration and structured data meant to be read by people.
 tags: [registry:reserved]
@@ -14,6 +14,8 @@ metadataSchema:
       description: When set, the parsed body is validated against this JSON Schema on every write.
       $ref: "registry:envelope:1.0.0#/$defs/versionRef"
 indexed: []
+# 1.1.0: the body is text-searchable (its first 2 KB, like other kinds).
+searchable: [body]
 refFields:
   - { path: schemaRef, relation: validated-by, ref: version, targetKinds: ["registry.kind:schema"] }
 maxBodyBytes: 131072

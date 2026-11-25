@@ -3,6 +3,7 @@ package registry
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -261,6 +262,72 @@ func TestGeneratedKind(t *testing.T) {
 	}
 	if !hasRule(out.Warnings, "R1") {
 		t.Fatalf("warnings %v", out.Warnings)
+	}
+}
+
+// toml 1.1.0: hand-written TOML is a member's to write; naming a
+// generator makes it a generated file, and T1 applies.
+func TestHandWrittenToml(t *testing.T) {
+	e := newEnv(t, true)
+	w := Write{GroupID: "user.heather", ArtifactID: "wrangler", Version: "1.0.0-SNAPSHOT", Kind: "toml",
+		Summary: "Worker config.", Body: []byte("name = \"tollbooth\"\n")}
+	hand, err := e.svc.Create(e.ctx, e.as("helper"), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An agent may not pass a hand edit off as generated output.
+	w.Metadata = map[string]any{"generatedFrom": "user.heather:src:1.0.0", "generator": "gen@0.1.0"}
+	_, err = e.svc.Update(e.ctx, e.as("helper"), hand.Coord, hand.Rev, w)
+	wantCode(t, err, CodeForbidden)
+	w.ArtifactID = "other"
+	_, err = e.svc.Create(e.ctx, e.as("heather"), w)
+	wantCode(t, err, CodeForbidden)
+	// generator and generatedFrom come together.
+	w.Metadata = map[string]any{"generator": "gen@0.1.0"}
+	_, err = e.svc.Create(e.ctx, e.as("gen"), Write{GroupID: "gen", ArtifactID: "half", Version: "1.0.0-SNAPSHOT", Kind: "toml",
+		Summary: "x", Metadata: w.Metadata, Body: []byte("a = 1\n")})
+	wantCode(t, err, CodeInvalid)
+	// Its body is searchable.
+	if got := e.search("heather", Query{Text: "tollbooth", IncludeSnapshots: true}); strings.Join(got, " ") != hand.Coord {
+		t.Fatalf("search: %v", got)
+	}
+}
+
+// json and yaml 1.1.0: the body is searchable.
+func TestStructuredBodySearchable(t *testing.T) {
+	e := newEnv(t, true)
+	for _, w := range []Write{
+		{GroupID: "user.heather", ArtifactID: "providers", Version: "1.0.0-SNAPSHOT", Kind: "json", Summary: "Providers.",
+			Body: []byte(`{"providers":[{"name":"IEX","serves":["dividends"]}]}`)},
+		{GroupID: "user.heather", ArtifactID: "routing", Version: "1.0.0-SNAPSHOT", Kind: "yaml", Summary: "Routing.",
+			Body: []byte("earnings: [alphavantage]\n")},
+	} {
+		e.create("heather", w)
+	}
+	for text, want := range map[string]string{"IEX dividends": "user.heather:providers:1.0.0-SNAPSHOT", "alphavantage": "user.heather:routing:1.0.0-SNAPSHOT"} {
+		if got := e.search("heather", Query{Text: text, IncludeSnapshots: true}); strings.Join(got, " ") != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
+// A new kind release reindexes entries written before it: simulate an
+// entry indexed under json 1.0.0 (no searchable fields) and reindex.
+func TestReindexKind(t *testing.T) {
+	e := newEnv(t, true)
+	out := e.create("heather", Write{GroupID: "user.heather", ArtifactID: "providers", Version: "1.0.0-SNAPSHOT", Kind: "json",
+		Summary: "Providers.", Body: []byte(`{"name":"IEX"}`)})
+	if _, err := e.svc.st.DB.Exec(`UPDATE search_text SET fields = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.search("heather", Query{Text: "IEX", IncludeSnapshots: true}); len(got) != 0 {
+		t.Fatalf("before: %v", got)
+	}
+	if err := e.svc.st.Tx(e.ctx, func(tx *sql.Tx) error { return e.svc.reindexKind(e.ctx, tx, "registry.kind:json") }); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.search("heather", Query{Text: "IEX", IncludeSnapshots: true}); strings.Join(got, " ") != out.Coord {
+		t.Fatalf("after: %v", got)
 	}
 }
 
@@ -668,5 +735,55 @@ func TestYankTwice(t *testing.T) {
 	err := e.svc.SetStatus(e.ctx, e.as("notes-agent"), e.release("heather", "finance", "b", "1.0.0", "x"), Yank, "r", "")
 	if fe := wantCode(t, err, CodeForbidden); !strings.Contains(fe.Msg, "notes-agent's write grants don't cover finance") {
 		t.Fatalf("message %q", fe.Msg)
+	}
+}
+
+// A json SNAPSHOT written before its schema exists passes with a warning;
+// once the schema appears, get re-checks it and reports the failure
+// (discobot's late-check / late-schema).
+func TestGetRechecksSnapshot(t *testing.T) {
+	e := newEnv(t, true)
+	late := e.create("heather", Write{GroupID: "user.heather", ArtifactID: "late-check", Version: "0.1.0-SNAPSHOT", Kind: "json",
+		Summary: "Late.", Metadata: map[string]any{"schemaRef": "user.heather:late-schema:0.1.0-SNAPSHOT"},
+		Body: []byte(`{"provider":"bloomberg"}`)})
+	if !hasRule(late.Warnings, "R1") {
+		t.Fatalf("write warnings: %v", late.Warnings)
+	}
+	e.create("heather", Write{GroupID: "user.heather", ArtifactID: "late-schema", Version: "0.1.0-SNAPSHOT", Kind: "schema",
+		Summary: "Providers.", Metadata: map[string]any{"purpose": "config"},
+		Body: []byte(`{"type":"object","properties":{"provider":{"enum":["massive","yfinance"]}}}`)})
+	got, err := e.svc.Get(e.ctx, e.as("heather"), late.Coord, GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, i := range got.Problems {
+		if i.Path == "body.provider" && i.Warning {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("problems: %v", got.Problems)
+	}
+	// A clean SNAPSHOT has none.
+	clean := e.create("heather", text("user.heather", "clean", "1.0.0-SNAPSHOT", "fine"))
+	if got, _ := e.svc.Get(e.ctx, e.as("heather"), clean.Coord, GetOptions{}); len(got.Problems) != 0 {
+		t.Fatalf("clean: %v", got.Problems)
+	}
+}
+
+// resolve from a SNAPSHOT warns for each SNAPSHOT dependency.
+func TestResolveWarnsOnSnapshotDeps(t *testing.T) {
+	e := newEnv(t, true)
+	e.create("heather", Write{GroupID: "user.heather", ArtifactID: "rec", Version: "0.1.0-SNAPSHOT", Kind: "schema",
+		Summary: "Rec.", Metadata: map[string]any{"purpose": "config"}, Body: []byte(`{"type":"object"}`)})
+	doc := e.create("heather", Write{GroupID: "user.heather", ArtifactID: "doc", Version: "0.1.0-SNAPSHOT", Kind: "json",
+		Summary: "Doc.", Metadata: map[string]any{"schemaRef": "user.heather:rec:0.1.0-SNAPSHOT"}, Body: []byte(`{}`)})
+	res, err := e.svc.Resolve(e.ctx, e.as("heather"), doc.Coord, ResolveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "user.heather:rec:0.1.0-SNAPSHOT") || !strings.Contains(res.Warnings[0], "can still change") {
+		t.Fatalf("warnings: %v", res.Warnings)
 	}
 }
