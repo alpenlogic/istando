@@ -356,7 +356,7 @@ func flatten(ve *jsonschema.ValidationError, rule string) error {
 // refusal reads "needs an exact version" rather than a regex.
 var envelopeHints = map[string]string{
 	"groupId":        "a groupId is lowercase and dotted, e.g. finance or finance.research",
-	"artifactId":     "an artifactId is lowercase kebab-case, e.g. stock-quotes",
+	"artifactId":     "an artifactId is lowercase kebab-case starting with a letter, e.g. stock-quotes (for a name that starts with a digit, spell it out or prefix it: five-xb, n5xb)",
 	"version":        "a version is MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-SNAPSHOT, e.g. 1.0.0",
 	"releaseVersion": "needs a release version, MAJOR.MINOR.PATCH, e.g. 1.0.0",
 	"artifactRef":    "needs groupId:artifactId, e.g. finance:quotes",
