@@ -164,10 +164,17 @@ func (c *Client) Promote(ctx context.Context, coord string, b Bound) (*Promoted,
 	return out, c.do(ctx, http.MethodPost, entryPath(coord, "promote"), nil, b, out)
 }
 
-// Approver returns your enrolled approval key, or nil.
+// Approver returns your enrolled approval key, or nil when none is
+// enrolled (the server answers {} then).
 func (c *Client) Approver(ctx context.Context) (*Approver, error) {
-	var out *Approver
-	return out, c.do(ctx, http.MethodGet, "/v1/approver", nil, nil, &out)
+	out := &Approver{}
+	if err := c.do(ctx, http.MethodGet, "/v1/approver", nil, nil, out); err != nil {
+		return nil, err
+	}
+	if out.Fingerprint == "" {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // EnrollApprover enrolls your approval key from nod's public key line.

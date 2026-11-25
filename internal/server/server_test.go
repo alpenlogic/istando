@@ -249,3 +249,12 @@ func TestRawCallers(t *testing.T) {
 		t.Fatalf("unyank with no body: %d %+v", status, body)
 	}
 }
+
+// With no key enrolled, the client reports none (the server answers {}).
+func TestApproverNone(t *testing.T) {
+	e := newEnv(t)
+	k, err := e.helper.Approver(context.Background())
+	if err != nil || k != nil {
+		t.Fatalf("got %+v %v", k, err)
+	}
+}

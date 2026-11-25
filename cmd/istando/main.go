@@ -603,7 +603,7 @@ func (c *command) approver(args []string) error {
 			return err
 		}
 		if k == nil {
-			c.printf("no approval key; run nod enroll, then istando approver enroll\n")
+			c.printf("no approval key enrolled; run nod enroll, then istando approver enroll\n")
 			return nil
 		}
 		c.printf("%s %s (enrolled %s)\n", k.User, k.Fingerprint, k.EnrolledAt)
