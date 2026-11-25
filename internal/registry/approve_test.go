@@ -86,12 +86,12 @@ func TestApprovals(t *testing.T) {
 	}
 
 	// Approved: the release happens as heather.
-	pr, err := promote(s1.Coord, "ready for Lori")
+	pr, err := promote(s1.Coord, "ready for review")
 	if err != nil || pr.ApprovedBy != "heather" || pr.Coord != "user.heather:a:1.0.0" {
 		t.Fatalf("approved: %+v %v", pr, err)
 	}
 	q := f.asked[len(f.asked)-1]
-	if q.Requester != "helper" || q.Action != "promote" || q.Subject != "user.heather:a to 1.0.0.RELEASE" || q.Reason != "ready for Lori" || q.Service != "istando" {
+	if q.Requester != "helper" || q.Action != "promote" || q.Subject != "user.heather:a to 1.0.0.RELEASE" || q.Reason != "ready for review" || q.Service != "istando" {
 		t.Fatalf("request: %+v", q)
 	}
 

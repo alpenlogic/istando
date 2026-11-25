@@ -740,7 +740,7 @@ func TestYankTwice(t *testing.T) {
 
 // A json SNAPSHOT written before its schema exists passes with a warning;
 // once the schema appears, get re-checks it and reports the failure
-// (discobot's late-check / late-schema).
+// (late check, late schema).
 func TestGetRechecksSnapshot(t *testing.T) {
 	e := newEnv(t, true)
 	late := e.create("heather", Write{GroupID: "user.heather", ArtifactID: "late-check", Version: "0.1.0-SNAPSHOT", Kind: "json",

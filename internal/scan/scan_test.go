@@ -38,11 +38,11 @@ func TestText(t *testing.T) {
 		{"password assignment", "body", "db password=hunter2x now", []string{"secret.assignment"}},
 		{"quoted api key", "body", `api_key: "Q1w2E3r4"`, []string{"secret.assignment"}},
 		{"high entropy", "body", "token " + random40, []string{"secret.entropy"}},
-		// References to a secret, not values (discobot, the OpenBao skill).
+		// References to a secret, not values (from a secrets-manager skill).
 		{"secret ref with placeholder", "body", "point at a secret with a `secret://<principal>/massive#api_key` reference", nil},
-		{"secret ref with field", "body", "refer to secrets as secret://lori/massive#api_key", nil},
+		{"secret ref with field", "body", "refer to secrets as secret://app/massive#api_key", nil},
 		{"command substitution", "body", `MASSIVE_API_KEY="$(bao kv get -field=api_key <principal>/massive)" ./fetcher`, nil},
-		{"api key from a command", "body", "api_key=$(bao kv get -field=api_key lori/massive)", nil},
+		{"api key from a command", "body", "api_key=$(bao kv get -field=api_key app/massive)", nil},
 		{"api key from a variable", "body", "api_key=$MASSIVE_KEY", nil},
 		{"api key from backticks", "body", "api_key: `bao kv get -field=api_key x`", nil},
 		{"stdin", "body", "pbpaste | bao kv put <principal>/gmail api_key=-", nil},
@@ -50,10 +50,10 @@ func TestText(t *testing.T) {
 		{"env ref", "body", "password=env:DB_PASS", nil},
 		{"dummy", "body", "password: changeme", nil},
 		// The literal values beside them are still found.
-		{"literal beside a ref", "body", "secret://lori/massive#api_key and api_key=Q1w2E3r4t5", []string{"secret.assignment"}},
+		{"literal beside a ref", "body", "secret://app/massive#api_key and api_key=Q1w2E3r4t5", []string{"secret.assignment"}},
 		{"password in a vault url", "body", "vault://admin:Tr0ub4dor3xyz@vault.internal/x", []string{"secret.url"}},
 		{"dollar inside a literal", "body", "password=hunt$er2x", []string{"secret.assignment"}},
-		// Real-data false positives (discobot, Massive OpenAPI).
+		// Real-data false positives (a market-data OpenAPI).
 		{"url path", "body",
 			"https://api.massive.com/v2/aggs/ticker/AAPL/range/1/day/2020-01-03/2020-01-10?cursor=x", nil},
 		{"templated path", "body", "/v2/aggs/grouped/locale/us/market/stocks/{date}/{stocksTicker}/prev", nil},
@@ -66,7 +66,7 @@ func TestText(t *testing.T) {
 		{"paid is not an id", "body.paid", random40, []string{"secret.entropy"}},
 		{"recordings is not an id", "body.recordings", random40, []string{"secret.entropy"}},
 		{"prevent is not an id", "body.prevent", random40, []string{"secret.entropy"}},
-		// discobot's probes of the relaxed rules.
+		// Probes of the relaxed rules.
 		{"slack webhook in a url field", "body.webhook_url", "https://hooks.slack.com/services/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", []string{"secret.webhook"}},
 		{"discord webhook", "body", "https://discord.com/api/webhooks/123456789012345678/q8ZtR3vXk9Lm2Wp7Yb4Nc6Hd1Jf5", []string{"secret.webhook"}},
 		{"session id is a credential", "body.session_id", random40, []string{"secret.entropy"}},
@@ -87,7 +87,7 @@ func TestText(t *testing.T) {
 		{"task- is not sk-", "body", "ask-me-anything-for-the-team-today", nil},
 		{"placeholder password", "body", "password: ${DB_PASSWORD}", nil},
 		{"schema password field", "body", `password: { type: string }`, nil},
-		{"secret ref", "body", "api_key: secret://lori/mail/token", nil},
+		{"secret ref", "body", "api_key: secret://app/mail/token", nil},
 		{"redacted password", "body", "password=********", nil},
 		{"uuid", "body", "id 3f2b8c1e-9d4a-4f6b-8e2c-1a7d5b9c0e3f", nil},
 		{"long kebab name", "body", "registry-kind-definition-for-long-running-workflows", nil},
