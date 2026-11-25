@@ -193,9 +193,12 @@ func (s *Service) ask(ctx context.Context, requester, user *Principal, key *nod.
 	a, err := s.approve.approver.Ask(ctx, req)
 	s.approve.mu.Unlock()
 	switch {
+	case errors.Is(err, nod.ErrNoAnswer):
+		s.auditApproval(ctx, requester, user, req, "unanswered", "")
+		return nil, &Error{Code: CodeDeclined, Msg: fmt.Sprintf("%s didn't answer within %s", user.Name, approvalTTL)}
 	case errors.Is(err, nod.ErrDeclined):
 		s.auditApproval(ctx, requester, user, req, "declined", "")
-		return nil, &Error{Code: CodeDeclined, Msg: fmt.Sprintf("%s declined, or didn't answer within %s", user.Name, approvalTTL)}
+		return nil, &Error{Code: CodeDeclined, Msg: user.Name + " declined"}
 	case err != nil:
 		return nil, err
 	}

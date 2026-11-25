@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"strings"
 	"testing"
 
 	"istando.dev/nod"
@@ -98,7 +99,14 @@ func TestApprovals(t *testing.T) {
 	s2 := e.create("helper", text("user.heather", "b", "1.0.0-SNAPSHOT", "b"))
 	f.answer = nod.ErrDeclined
 	_, err = promote(s2.Coord, "")
-	wantCode(t, err, CodeDeclined)
+	if e := wantCode(t, err, CodeDeclined); e.Msg != "heather declined" {
+		t.Fatalf("declined: %v", e.Msg)
+	}
+	f.answer = nod.ErrNoAnswer
+	_, err = promote(s2.Coord, "")
+	if e := wantCode(t, err, CodeDeclined); !strings.Contains(e.Msg, "didn't answer within") {
+		t.Fatalf("no answer: %v", e.Msg)
+	}
 
 	// Can't show the sheet: falls back to needs user.
 	f.answer = nod.ErrUnavailable
