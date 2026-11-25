@@ -97,7 +97,14 @@ CREATE TABLE artifact (
   relocated_to  INTEGER REFERENCES artifact(pk),
   created_by_pk INTEGER NOT NULL REFERENCES principal(pk),
   created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  name          TEXT,                              -- display name, for search; NULL = none
   UNIQUE (group_id, artifact_id)
+);
+-- Other names an artifact is searched by. Search only: never an address.
+CREATE TABLE artifact_alias (
+  artifact_pk INTEGER NOT NULL REFERENCES artifact(pk),
+  alias       TEXT NOT NULL COLLATE NOCASE,
+  PRIMARY KEY (artifact_pk, alias)
 );
 CREATE TRIGGER artifact_kind_fixed
 BEFORE UPDATE OF kind_pk, group_id, artifact_id ON artifact
@@ -381,10 +388,11 @@ CREATE TABLE search_text (
   group_id    TEXT NOT NULL,
   artifact_id TEXT NOT NULL,
   summary     TEXT,
-  fields      TEXT
+  fields      TEXT,
+  names       TEXT                               -- the artifact's name and aliases
 );
 CREATE VIRTUAL TABLE search_fts USING fts5 (
-  group_id, artifact_id, summary, fields,
+  group_id, artifact_id, summary, fields, names,
   content = 'search_text', content_rowid = 'version_pk',
   tokenize = 'porter unicode61'
 );
@@ -392,18 +400,18 @@ CREATE VIRTUAL TABLE search_fts USING fts5 (
 -- next merge (proposal 002). The post-commit optimize stays as cleanup.
 INSERT INTO search_fts (search_fts, rank) VALUES ('secure-delete', 1);
 CREATE TRIGGER search_ai AFTER INSERT ON search_text BEGIN
-  INSERT INTO search_fts (rowid, group_id, artifact_id, summary, fields)
-  VALUES (new.version_pk, new.group_id, new.artifact_id, new.summary, new.fields);
+  INSERT INTO search_fts (rowid, group_id, artifact_id, summary, fields, names)
+  VALUES (new.version_pk, new.group_id, new.artifact_id, new.summary, new.fields, new.names);
 END;
 CREATE TRIGGER search_ad AFTER DELETE ON search_text BEGIN
-  INSERT INTO search_fts (search_fts, rowid, group_id, artifact_id, summary, fields)
-  VALUES ('delete', old.version_pk, old.group_id, old.artifact_id, old.summary, old.fields);
+  INSERT INTO search_fts (search_fts, rowid, group_id, artifact_id, summary, fields, names)
+  VALUES ('delete', old.version_pk, old.group_id, old.artifact_id, old.summary, old.fields, old.names);
 END;
 CREATE TRIGGER search_au AFTER UPDATE ON search_text BEGIN
-  INSERT INTO search_fts (search_fts, rowid, group_id, artifact_id, summary, fields)
-  VALUES ('delete', old.version_pk, old.group_id, old.artifact_id, old.summary, old.fields);
-  INSERT INTO search_fts (rowid, group_id, artifact_id, summary, fields)
-  VALUES (new.version_pk, new.group_id, new.artifact_id, new.summary, new.fields);
+  INSERT INTO search_fts (search_fts, rowid, group_id, artifact_id, summary, fields, names)
+  VALUES ('delete', old.version_pk, old.group_id, old.artifact_id, old.summary, old.fields, old.names);
+  INSERT INTO search_fts (rowid, group_id, artifact_id, summary, fields, names)
+  VALUES (new.version_pk, new.group_id, new.artifact_id, new.summary, new.fields, new.names);
 END;
 
 -- ── Scanner allow markers and audit ────────────────────────────────────

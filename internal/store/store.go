@@ -86,17 +86,28 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 			return err
 		}
-		switch {
-		case v == schemaVersion:
+		if v == schemaVersion {
 			return nil
-		case v != 0:
-			// Pre-release: there are no migrations yet. A database made by
-			// another build must be recreated rather than run without the
-			// current triggers.
-			return fmt.Errorf("store: database schema %d is from a different (pre-release) build, this build has %d; recreate the database", v, schemaVersion)
 		}
-		if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
-			return fmt.Errorf("store: apply schema: %w", err)
+		if v == 0 {
+			if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+				return fmt.Errorf("store: apply schema: %w", err)
+			}
+		}
+		for v != 0 && v != schemaVersion {
+			m, ok := findMigration(v)
+			if !ok {
+				// A database from a build with no path to this one (another
+				// branch, or a newer build) must not run without the
+				// current triggers.
+				return fmt.Errorf("store: database schema %d has no migration to this build's %d; recreate the database", v, schemaVersion)
+			}
+			if _, err := tx.ExecContext(ctx, m.sql); err != nil {
+				return fmt.Errorf("store: migrate from schema %d: %w", v, err)
+			}
+			if v = m.to; v == 0 {
+				v = schemaVersion
+			}
 		}
 		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
 		return err

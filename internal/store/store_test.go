@@ -74,7 +74,7 @@ func TestOpenRefusesOtherSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	if _, err := Open(context.Background(), path); err == nil || !strings.Contains(err.Error(), "recreate") {
+	if _, err := Open(context.Background(), path); err == nil || !strings.Contains(err.Error(), "no migration") {
 		t.Fatalf("err = %v, want a recreate error", err)
 	}
 }

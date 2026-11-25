@@ -341,7 +341,7 @@ func TestSearchIndexFollowsSearchText(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO search_text VALUES (12, 'finance', 'quotes', 'stock quotes', 'tickers')`)
+	exec(`INSERT INTO search_text (version_pk, group_id, artifact_id, summary, fields) VALUES (12, 'finance', 'quotes', 'stock quotes', 'tickers')`)
 	if count("tickers") != 1 {
 		t.Fatal("insert not indexed")
 	}
@@ -417,7 +417,7 @@ func TestPurgedTokensLeaveIndexFile(t *testing.T) {
 					VALUES (?, 6, 9, ?, 0, 1, 'snapshot', 1, 'text/markdown', 'x', 'm', 'k1', 1)`, pk, pk); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(`INSERT INTO search_text VALUES (?, 'g', 'a', ?, 'fields')`, pk, summary); err != nil {
+				if _, err := tx.Exec(`INSERT INTO search_text (version_pk, group_id, artifact_id, summary, fields) VALUES (?, 'g', 'a', ?, 'fields')`, pk, summary); err != nil {
 					return err
 				}
 			}
@@ -433,7 +433,7 @@ func TestPurgedTokensLeaveIndexFile(t *testing.T) {
 
 	// Purge in a separate transaction with other writes and a failure.
 	err := s.Tx(ctx, func(tx *sql.Tx) error {
-		tx.Exec(`INSERT INTO search_text VALUES (999, 'g', 'a', 'no such version', NULL)`) // fails: FK
+		tx.Exec(`INSERT INTO search_text (version_pk, group_id, artifact_id, summary, fields) VALUES (999, 'g', 'a', 'no such version', NULL)`) // fails: FK
 		if _, err := tx.Exec(`UPDATE search_text SET fields = 'more words' WHERE version_pk = 150`); err != nil {
 			return err
 		}
