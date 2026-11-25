@@ -78,6 +78,7 @@ var (
 	assignRE     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)["']?\s*[:=]\s*("[^"\s]{4,}"|'[^'\s]{4,}'|[^\s"',;{}\[\]]{4,})`)
 	secretKeyRE  = regexp.MustCompile(`(?i)^(password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)$`)
 	tokenRE      = regexp.MustCompile(`[A-Za-z0-9+/=_-]{32,}`)
+	plainSegRE   = regexp.MustCompile(`^(?:[a-z0-9._-]*|[A-Z0-9._-]*|[A-Z][a-z0-9]*|\{[A-Za-z0-9_]+\})$`)
 	uuidRE       = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	secretRefRE  = regexp.MustCompile(`secret://[a-z0-9][a-z0-9/_-]*`)
 	digitsRE     = regexp.MustCompile(`[0-9]+`)
@@ -98,6 +99,21 @@ var hashFields = map[string]bool{"content_mac": true, "span_mac": true, "commit"
 
 // digestField matches other field names that hold digests.
 var digestField = regexp.MustCompile(`(?i)(sha1|sha256|sha384|sha512|digest|checksum|integrity|hash|_mac$)`)
+
+// opaqueField matches field names whose values are random by design and
+// not credentials: identifiers, cursors and URLs (record ids, request ids,
+// pagination cursors, next-page links in API examples). The entropy and
+// hex rules skip them; the specific rules (prefixes, JWTs, PEM blocks,
+// assignments, passwords in URLs) still apply.
+var (
+	opaqueField      = regexp.MustCompile(`(?i)^(id|ids|uuid|guid|etag|cursor|next|prev|previous|href|url|uri|link)$|[_-](id|ids|uuid|cursor|url|uri|link)$`)
+	opaqueFieldCamel = regexp.MustCompile(`[a-z0-9](Id|Ids|ID|Uuid|Cursor|Url|URL|Uri|URI|Link)$`)
+)
+
+// opaque reports whether a field's values are random by design.
+func opaque(field string) bool {
+	return opaqueField.MatchString(field) || opaqueFieldCamel.MatchString(field)
+}
 
 // Text scans one string field. path is its field path; its last segment
 // decides the exemptions (hash fields, JSON Schema patterns, timestamps).
@@ -140,11 +156,11 @@ func Text(path, s string) []Hit {
 			add("secret.url", m[2], m[3])
 		}
 	}
-	if !hashFields[last] && !digestField.MatchString(last) && last != "pattern" {
+	if !hashFields[last] && !digestField.MatchString(last) && last != "pattern" && !opaque(strings.TrimSuffix(last, "{key}")) {
 		for _, m := range tokenRE.FindAllStringIndex(s, -1) {
 			t := s[m[0]:m[1]]
 			switch {
-			case flagged(m[0], m[1]), uuidRE.MatchString(strings.ToLower(t)):
+			case flagged(m[0], m[1]), uuidRE.MatchString(strings.ToLower(t)), pathLike(t):
 			case hexRE.MatchString(t):
 				// Hex tops out at 4.0 bits per character, so it gets its
 				// own threshold. A digest or commit label just before it
@@ -212,6 +228,23 @@ func placeholder(v string) bool {
 		return true
 	}
 	return false
+}
+
+// pathLike reports whether a token is a URL or file path rather than one
+// random string: it has a '/' and every segment between slashes is plain
+// (lowercase, uppercase, Capitalized, or a {template} variable), e.g.
+// com/v2/aggs/ticker/AAPL/range/1/day/2020-01-03. Base64 also uses '/',
+// but its segments mix cases at random, so it still counts as a token.
+func pathLike(t string) bool {
+	if !strings.Contains(t, "/") {
+		return false
+	}
+	for _, seg := range strings.Split(t, "/") {
+		if !plainSegRE.MatchString(seg) {
+			return false
+		}
+	}
+	return true
 }
 
 // randomLooking applies the entropy rule (Shannon entropy ≥ 4.0 bits per
@@ -322,6 +355,52 @@ func dedupe(hits []Hit) []Hit {
 		k := key{h.Path, h.Offset, len(h.span)}
 		if !seen[k] {
 			seen[k] = true
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// Strings lists every string in a decoded value, keys included.
+func Strings(v any) []string {
+	var out []string
+	var walk func(any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case string:
+			out = append(out, t)
+		case map[string]any:
+			for k, c := range t {
+				out = append(out, k)
+				walk(c)
+			}
+		case []any:
+			for _, c := range t {
+				walk(c)
+			}
+		}
+	}
+	walk(v)
+	return out
+}
+
+// Outside keeps the hits from a raw-text scan whose span lies outside
+// every given value. A body is scanned both as text (for what parsing
+// drops, such as comments) and value by value (where field names decide
+// exemptions); a span found inside a parsed value was judged there, with
+// its field name, so the raw hit on it is a duplicate or a false positive
+// the field's exemption already cleared.
+func Outside(raw []Hit, values []string) []Hit {
+	out := raw[:0]
+	for _, h := range raw {
+		inside := false
+		for _, v := range values {
+			if strings.Contains(v, h.span) {
+				inside = true
+				break
+			}
+		}
+		if !inside {
 			out = append(out, h)
 		}
 	}

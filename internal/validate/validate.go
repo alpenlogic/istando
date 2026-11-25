@@ -265,18 +265,27 @@ func (v *Validator) scanAll(e *Entry, body any, r *Result) {
 		hits = append(hits, scan.Text(fmt.Sprintf("tags[%d]", i), t)...)
 	}
 	hits = append(hits, scan.Value("metadata", nonNil(e.Metadata))...)
-	hits = append(hits, scan.Text("body", string(e.Body))...)
+	// The body as text, for what parsing drops (comments, say). Where it
+	// parses, each value is scanned again under its field path, which
+	// decides exemptions; raw hits inside a parsed value are dropped, so
+	// each span is reported once, where its field name was considered.
+	raw := scan.Text("body", string(e.Body))
 	if c, ok := body.(*syntax.CSV); ok {
 		// Per cell as well, so quoting and delimiters can't split a
 		// number or key across tokens.
+		cells := slices.Clone(c.Header)
 		for j, row := range c.Rows {
 			for i, cell := range row {
 				hits = append(hits, scan.Text(fmt.Sprintf("body[%d].%s", j+1, c.Header[i]), cell)...)
+				cells = append(cells, cell)
 			}
 		}
+		raw = scan.Outside(raw, cells)
 	} else if body != nil {
 		hits = append(hits, scan.Value("body", body)...)
+		raw = scan.Outside(raw, scan.Strings(body))
 	}
+	hits = append(hits, raw...)
 	seen := map[string]bool{}
 	for _, h := range hits {
 		key := fmt.Sprintf("%s/%s/%d", h.Rule, h.Path, h.Offset)

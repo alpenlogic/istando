@@ -272,7 +272,11 @@ func TestValidate(t *testing.T) {
 		{"csv formula is a warning", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "a,b\n=SUM(A1),-5\n", nil), Write, "!csv.formula@body[1].a"},
 		{"csv formula after a minus sign", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "a\n-1+cmd|' /C calc'!A0\n", nil), Write, "!csv.formula@body[1].a"},
 		{"csv negative numbers and a dash", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "a,b,c\n-5,-0.5e3,-\n", nil), Write, ""},
-		{"csv card number in a cell", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "name,card\nx,\"4111 1111 1111 1111\"\n", nil), Write, "R3@body R3@body[1].card"},
+		{"csv card number in a cell", entry("csv", "1.0.0-SNAPSHOT", "text/csv", "name,card\nx,\"4111 1111 1111 1111\"\n", nil), Write, "R3@body[1].card"},
+		// Raw and parsed scans report a span once, where its field was considered.
+		{"yaml comment still scanned", entry("yaml", "1.0.0-SNAPSHOT", "application/yaml", "# token q8ZtR3vXk9Lm2Wp7Yb4Nc6Hd1Jf5Gs0Ae8Ui3Ko7\na: 1\n", nil), Write, "R3@body"},
+		{"yaml value reported once", entry("yaml", "1.0.0-SNAPSHOT", "application/yaml", "notes: q8ZtR3vXk9Lm2Wp7Yb4Nc6Hd1Jf5Gs0Ae8Ui3Ko7\n", nil), Write, "R3@body.notes"},
+		{"json request id", entry("json", "1.0.0-SNAPSHOT", "application/json", `{"request_id":"6a7e466379af0a71039d60cc78e72282","next_url":"https://api.massive.com/v2/aggs/ticker/AAPL/range/1/day/2020-01-03/2020-01-10?cursor=bGltaXQ9MiZzb3J0PWFzYyZ0aW1lc3RhbXA9MTU3"}`, nil), Write, ""},
 
 		// R3 elsewhere.
 		{"card number in summary", func() *Entry {

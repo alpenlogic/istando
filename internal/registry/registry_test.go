@@ -619,9 +619,10 @@ func TestScanAllowPerRule(t *testing.T) {
 	if err := e.svc.AllowScan(e.ctx, e.as("heather"), snap.Coord, "body.password", "secret.assignment", value); err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.svc.Update(e.ctx, e.as("heather"), snap.Coord, 1, w)
-	if ie := wantCode(t, err, CodeInvalid); at(ie.Issues, "body.password", "secret.assignment") {
-		t.Fatalf("issues %v", ie.Issues)
+	// Both rules approved: the span is reported once, under its field, so
+	// nothing is left and the write goes through.
+	if _, err = e.svc.Update(e.ctx, e.as("heather"), snap.Coord, 1, w); err != nil {
+		t.Fatalf("both hits approved: %v", err)
 	}
 }
 
