@@ -222,3 +222,21 @@ func TestSeedKindSchemasCompile(t *testing.T) {
 		}
 	}
 }
+
+// A pattern from the envelope fails in words, not as a regex.
+func TestEnvelopePatternHint(t *testing.T) {
+	c := New(envelopeDoc(t))
+	s, err := c.Compile(parse(t, `{"type":"object","properties":{"schemaRef":{"$ref":"registry:envelope:1.0.0#/$defs/versionRef"}}}`),
+		Options{KindDefinition: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Validate(map[string]any{"schemaRef": "finance:quotes:1.x"})
+	var es Errors
+	if !errors.As(err, &es) || len(es) != 1 || !strings.Contains(es[0].Msg, "needs an exact version") || strings.Contains(es[0].Msg, "^") {
+		t.Fatalf("got %v", err)
+	}
+	if es[0].Path != "schemaRef" {
+		t.Fatalf("path %q", es[0].Path)
+	}
+}

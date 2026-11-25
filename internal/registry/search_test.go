@@ -70,6 +70,9 @@ func TestSearch(t *testing.T) {
 		{"latestMatching", Query{TagsAll: []string{"stable"}, LatestMatching: true}, "user.heather:alpha:1.0.0"},
 		{"namespace wildcard", Query{TagsAny: []string{"SOURCE:*"}, Latest: true}, "user.heather:alpha:1.1.0"},
 		{"tagsNone", Query{GroupID: "user.heather", TagsNone: []string{"experimental", "source:*"}}, "user.heather:beta:1.20.0"},
+		// The SNAPSHOT is alpha's newest version; it has no tags.
+		{"tags with snapshots", Query{TagsAny: []string{"source:yahoo"}, IncludeSnapshots: true}, ""},
+		{"tagsNone with snapshots", Query{ArtifactID: "alpha", TagsNone: []string{"stable"}, IncludeSnapshots: true}, "user.heather:alpha:1.2.0-SNAPSHOT"},
 		{"system entries", Query{GroupID: "registry.kind", ArtifactID: "text"}, "registry.kind:text:1.0.0"},
 	}
 	for _, tt := range tests {
@@ -215,5 +218,39 @@ func TestSearchRelatedAfterPromotion(t *testing.T) {
 	res, err := e.svc.Search(e.ctx, e.as("heather"), Query{ArtifactID: "s", Version: "1.0.0"})
 	if err != nil || len(res.Hits) != 1 || res.Hits[0].Related != 1 {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// Before anything is promoted, tag search with includeSnapshots finds the
+// tagged SNAPSHOTs (it used to return nothing).
+func TestSearchTagsOnSnapshots(t *testing.T) {
+	e := searchEnv(t)
+	w := text("user.heather", "draft", "0.1.0-SNAPSHOT", "unreleased")
+	w.Tags = []string{"finance"}
+	e.create("heather", w)
+	if got := strings.Join(e.search("heather", Query{TagsAny: []string{"finance"}, IncludeSnapshots: true}), " "); got != "user.heather:draft:0.1.0-SNAPSHOT" {
+		t.Fatalf("got %q", got)
+	}
+	if got := e.search("heather", Query{TagsAny: []string{"finance"}}); len(got) != 0 {
+		t.Fatalf("without includeSnapshots: %v", got)
+	}
+}
+
+// get on g:a with only SNAPSHOTs says why it found nothing.
+func TestGetOnlySnapshots(t *testing.T) {
+	e := searchEnv(t)
+	e.create("heather", text("user.heather", "draft", "0.1.0-SNAPSHOT", "unreleased"))
+	_, err := e.svc.Get(e.ctx, e.as("heather"), "user.heather:draft", GetOptions{})
+	if got := wantCode(t, err, CodeNotFound); !strings.Contains(got.Msg, "no usable release yet") || !strings.Contains(got.Msg, "user.heather:draft:0.1.0-SNAPSHOT") {
+		t.Fatalf("msg: %s", got.Msg)
+	}
+	// Someone who can't see the group learns nothing.
+	_, err = e.svc.Get(e.ctx, e.as("carol"), "user.heather:draft", GetOptions{})
+	if got := wantCode(t, err, CodeNotFound); strings.Contains(got.Msg, "SNAPSHOT") {
+		t.Fatalf("leaked to carol: %s", got.Msg)
+	}
+	_, err = e.svc.Get(e.ctx, e.as("heather"), "user.heather:nothing", GetOptions{})
+	if got := wantCode(t, err, CodeNotFound); got.Msg != "user.heather:nothing not found" {
+		t.Fatalf("msg: %s", got.Msg)
 	}
 }

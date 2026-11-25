@@ -56,7 +56,7 @@ func (s *Service) Resolve(ctx context.Context, p *Principal, coord string, opt R
 			return nil, err
 		}
 		if !ok {
-			return nil, notFound(coord)
+			return nil, noRelease(ctx, db, p, coord)
 		}
 		coord = t.Coord
 	}

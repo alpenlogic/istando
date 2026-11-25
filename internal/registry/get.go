@@ -93,7 +93,7 @@ func (s *Service) Get(ctx context.Context, p *Principal, coord string, opt GetOp
 			return nil, err
 		}
 		if !ok {
-			return nil, notFound(coord)
+			return nil, noRelease(ctx, db, p, coord)
 		}
 		asked, coord = coord, t.Coord
 	}
@@ -458,4 +458,41 @@ func (v *viewer) fill(n *Neighbor, r *row) error {
 	var err error
 	n.Tags, err = v.tags(r.pk)
 	return err
+}
+
+// noRelease is the not-found for a floating or artifact coordinate. When
+// the artifact has SNAPSHOTs the caller can see, it says so and names
+// them, so "not found" doesn't read as "doesn't exist".
+func noRelease(ctx context.Context, q querier, p *Principal, coord string) error {
+	g, a, _, ok := splitCoord(coord)
+	if !ok {
+		return notFound(coord)
+	}
+	if seen, err := canSee(ctx, q, p, g, false); err != nil {
+		return err
+	} else if !seen {
+		return notFound(coord)
+	}
+	rows, err := q.QueryContext(ctx, `SELECT `+rowColsNoContent+`
+		WHERE a.group_id = ? AND a.artifact_id = ? AND v.state = 'snapshot'
+		ORDER BY v.major DESC, v.minor DESC, v.patch DESC`, g, a)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var snaps []string
+	for rows.Next() {
+		r, err := scanRow(rows)
+		if err != nil {
+			return err
+		}
+		snaps = append(snaps, r.coord())
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(snaps) == 0 {
+		return notFound(coord)
+	}
+	return &Error{Code: CodeNotFound, Msg: fmt.Sprintf("%s has no usable release yet; its SNAPSHOTs: %s", coord, strings.Join(snaps, ", "))}
 }

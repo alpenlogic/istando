@@ -160,3 +160,15 @@ func TestPurge(t *testing.T) {
 		t.Fatalf("after purge: %v %+v", err, e)
 	}
 }
+
+func TestDefaultTokenFile(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "/home/x")
+	if got := defaultTokenFile(); got != "/home/x/.config/istando/token" {
+		t.Fatalf("got %q", got)
+	}
+	t.Setenv("XDG_CONFIG_HOME", "/cfg")
+	if got := defaultTokenFile(); got != "/cfg/istando/token" {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -330,6 +330,11 @@ func flatten(ve *jsonschema.ValidationError, rule string) error {
 	walk = func(e *jsonschema.ValidationError) {
 		if len(e.Causes) == 0 {
 			r, msg := rule, e.ErrorKind.LocalizedString(printer)
+			if p, ok := e.ErrorKind.(*kind.Pattern); ok {
+				if hint := envelopePatternHint(e.SchemaURL); hint != "" {
+					msg = fmt.Sprintf("%q: %s", p.Got, hint)
+				}
+			}
 			if f, ok := e.ErrorKind.(*kind.Format); ok && f.Want == "regex" && rule == "schema.meta" {
 				// The meta-schema checks patterns with Go's regexp.
 				r = "schema.regex"
@@ -345,4 +350,30 @@ func flatten(ve *jsonschema.ValidationError, rule string) error {
 	walk(ve)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
+}
+
+// envelopeHints say in words what the envelope's patterns want, so a
+// refusal reads "needs an exact version" rather than a regex.
+var envelopeHints = map[string]string{
+	"groupId":        "a groupId is lowercase and dotted, e.g. finance or finance.research",
+	"artifactId":     "an artifactId is lowercase kebab-case, e.g. stock-quotes",
+	"version":        "a version is MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-SNAPSHOT, e.g. 1.0.0",
+	"releaseVersion": "needs a release version, MAJOR.MINOR.PATCH, e.g. 1.0.0",
+	"artifactRef":    "needs groupId:artifactId, e.g. finance:quotes",
+	"versionRef":     "needs an exact version, e.g. finance:quotes:1.0.0 or finance:quotes:1.1.0-SNAPSHOT; a floating 1.x is not allowed here",
+	"floatingRef":    "needs a floating reference, e.g. finance:quotes:1.x",
+	"toolRef":        "needs a service tool, e.g. finance:quotes-service:1.x#get_quotes",
+	"secretRef":      "needs a secret reference, e.g. secret://finance/api-key",
+	"tag":            "a tag is lowercase with an optional namespace, e.g. stable or source:yahoo",
+	"timezone":       "needs an IANA timezone, e.g. America/Chicago",
+}
+
+// envelopePatternHint is the hint for a pattern failure at one of the
+// envelope's $defs, or "".
+func envelopePatternHint(schemaURL string) string {
+	if !strings.HasPrefix(schemaURL, EnvelopeID+"#/$defs/") {
+		return ""
+	}
+	def, _, _ := strings.Cut(strings.TrimPrefix(schemaURL, EnvelopeID+"#/$defs/"), "/")
+	return envelopeHints[def]
 }

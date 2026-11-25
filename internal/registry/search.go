@@ -328,8 +328,9 @@ func loadTags(ctx context.Context, q querier, cands []*candidate) error {
 
 // tagFilter is level 2 (DESIGN section 3). By default each artifact
 // contributes at most one version: its newest release among the level 1
-// matches, and only if that release has the tags, so an old, superseded
-// version is never the answer. With latestMatching, each version is
+// matches (or its newest version, SNAPSHOTs included, with
+// includeSnapshots), and only if that version has the tags, so an old,
+// superseded version is never the answer. With latestMatching, each version is
 // matched on its own tags (and latest keeps the newest that has them).
 func tagFilter(q Query, cands []*candidate) []*candidate {
 	all, anyOf, none := lower(q.TagsAll), lower(q.TagsAny), lower(q.TagsNone)
@@ -358,7 +359,7 @@ func tagFilter(q Query, cands []*candidate) []*candidate {
 	}
 	decided := map[int64]bool{}
 	return slices.DeleteFunc(cands, func(c *candidate) bool {
-		if decided[c.artifactPK] || c.state != "release" {
+		if decided[c.artifactPK] || (c.state != "release" && !q.IncludeSnapshots) {
 			return true
 		}
 		decided[c.artifactPK] = true // candidates arrive newest first

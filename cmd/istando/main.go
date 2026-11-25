@@ -6,7 +6,7 @@
 //	istando [-server URL] [-token-file F] COMMAND [ARGS]
 //
 // ISTANDO_SERVER, ISTANDO_TOKEN_FILE and ISTANDO_CA_FILE set the defaults; the token file
-// defaults to ~/.config/istando/token and must be mode 600. Run istando
+// defaults to ~/.config/istando/token ($XDG_CONFIG_HOME when set) and must be mode 600. Run istando
 // help for the commands.
 package main
 
@@ -103,10 +103,17 @@ func envOr(name, def string) string {
 	return def
 }
 
+// defaultTokenFile is $XDG_CONFIG_HOME/istando/token, else
+// ~/.config/istando/token, on every platform: the README's setup writes
+// it there (os.UserConfigDir is ~/Library/Application Support on macOS).
 func defaultTokenFile() string {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return ""
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = filepath.Join(home, ".config")
 	}
 	return filepath.Join(dir, "istando", "token")
 }
