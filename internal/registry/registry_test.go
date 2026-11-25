@@ -288,7 +288,7 @@ func TestHandWrittenToml(t *testing.T) {
 		Summary: "x", Metadata: w.Metadata, Body: []byte("a = 1\n")})
 	wantCode(t, err, CodeInvalid)
 	// Its body is searchable.
-	if got := e.search("heather", Query{Text: "tollbooth", IncludeSnapshots: true}); strings.Join(got, " ") != hand.Coord {
+	if got := e.search("heather", Query{Text: "tollbooth"}); strings.Join(got, " ") != hand.Coord {
 		t.Fatalf("search: %v", got)
 	}
 }
@@ -305,7 +305,7 @@ func TestStructuredBodySearchable(t *testing.T) {
 		e.create("heather", w)
 	}
 	for text, want := range map[string]string{"IEX dividends": "user.heather:providers:1.0.0-SNAPSHOT", "alphavantage": "user.heather:routing:1.0.0-SNAPSHOT"} {
-		if got := e.search("heather", Query{Text: text, IncludeSnapshots: true}); strings.Join(got, " ") != want {
+		if got := e.search("heather", Query{Text: text}); strings.Join(got, " ") != want {
 			t.Errorf("%q: %v", text, got)
 		}
 	}
@@ -320,13 +320,13 @@ func TestReindexKind(t *testing.T) {
 	if _, err := e.svc.st.DB.Exec(`UPDATE search_text SET fields = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.search("heather", Query{Text: "IEX", IncludeSnapshots: true}); len(got) != 0 {
+	if got := e.search("heather", Query{Text: "IEX"}); len(got) != 0 {
 		t.Fatalf("before: %v", got)
 	}
 	if err := e.svc.st.Tx(e.ctx, func(tx *sql.Tx) error { return e.svc.reindexKind(e.ctx, tx, "registry.kind:json") }); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.search("heather", Query{Text: "IEX", IncludeSnapshots: true}); strings.Join(got, " ") != out.Coord {
+	if got := e.search("heather", Query{Text: "IEX"}); strings.Join(got, " ") != out.Coord {
 		t.Fatalf("after: %v", got)
 	}
 }
@@ -797,7 +797,7 @@ func TestWholeBodySearch(t *testing.T) {
 	if len(body) < 2500 {
 		t.Fatal("body too short to test")
 	}
-	if got := e.search("heather", Query{Text: "IEX volume", IncludeSnapshots: true}); strings.Join(got, " ") != out.Coord {
+	if got := e.search("heather", Query{Text: "IEX volume"}); strings.Join(got, " ") != out.Coord {
 		t.Fatalf("search: %v", got)
 	}
 	// Simulate rows indexed by an older build, then reindex.
@@ -811,7 +811,7 @@ func TestWholeBodySearch(t *testing.T) {
 	if n, err := e.svc.Reindex(e.ctx); err != nil || n != 0 {
 		t.Fatalf("second reindex rewrote %d rows: %v", n, err)
 	}
-	if got := e.search("heather", Query{Text: "IEX", IncludeSnapshots: true}); strings.Join(got, " ") != out.Coord {
+	if got := e.search("heather", Query{Text: "IEX"}); strings.Join(got, " ") != out.Coord {
 		t.Fatalf("after reindex: %v", got)
 	}
 }

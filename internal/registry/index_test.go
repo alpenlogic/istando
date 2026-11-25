@@ -79,9 +79,11 @@ func TestIndex(t *testing.T) {
 	}{
 		// Deprecated versions are left out: epsilon falls back to 1.0.0.
 		{"default", IndexQuery{}, gamma + alpha + delta + draft + eps0 + old},
-		{"all", IndexQuery{All: true}, gamma + alpha + delta + delta1 + draft + eps0 + old},
+		// all is everything not yanked: deprecated versions too.
+		{"all", IndexQuery{All: true}, gamma + alpha + beta + delta + delta1 + draft + eps1 + eps0 + old},
 		{"tombstones", IndexQuery{Tombstones: true}, gamma + alpha + alpha0 + delta + draft + eps0 + old},
-		{"all with tombstones", IndexQuery{All: true, Tombstones: true}, gamma + alpha + alpha0 + delta + delta1 + draft + eps0 + old},
+		{"all with tombstones", IndexQuery{All: true, Tombstones: true}, gamma + alpha + alpha0 + beta + delta + delta1 + draft + eps1 + eps0 + old},
+		{"all, active only", IndexQuery{All: true, Status: "active"}, gamma + alpha + delta + delta1 + draft + eps0 + old},
 		{"deprecated", IndexQuery{Status: "deprecated"}, beta + eps1},
 		{"any status", IndexQuery{Status: "any"}, gamma + alpha + beta + delta + draft + eps1 + old},
 		{"any status, all", IndexQuery{Status: "any", All: true}, gamma + alpha + beta + delta + delta1 + draft + eps1 + eps0 + old},

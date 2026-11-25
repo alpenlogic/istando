@@ -16,7 +16,7 @@ type IndexQuery struct {
 	Kind       []string // any of
 	Text       string   // words that must all appear in the coordinate, summary or searchable fields
 	Status     string   // active (default), deprecated, yanked, any; tombstones are separate
-	All        bool     // every matching version, not just the current ones
+	All        bool     // every matching version, not just the current ones; with no Status, active and deprecated
 	Tombstones bool     // add purged versions (tombstones)
 	Limit      int      // default 500, at most 1000
 	Cursor     string   // from a previous Index.Next
@@ -68,7 +68,7 @@ func (s *Service) Index(ctx context.Context, p *Principal, q IndexQuery) (*Index
 	}
 	db := s.st.DB
 	where, args, err := s.filters(ctx, db, Query{GroupID: q.GroupID, ArtifactID: q.ArtifactID, Kind: q.Kind,
-		IncludeSnapshots: true, Status: q.Status}, version.Pattern{}, q.Tombstones)
+		All: q.All, Status: q.Status}, version.Pattern{}, q.Tombstones)
 	if err != nil {
 		return nil, err
 	}

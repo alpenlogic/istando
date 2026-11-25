@@ -77,7 +77,7 @@ func TestPurge(t *testing.T) {
 	if got, err := e.svc.Get(e.ctx, heather, n130, GetOptions{}); err != nil || got.Status != "active" {
 		t.Fatalf("1.3.0 untouched: %v %+v", err, got)
 	}
-	if hits := e.search("heather", Query{Text: "orchid", IncludeSnapshots: true, Status: "any"}); !slices.Equal(hits, []string{other}) {
+	if hits := e.search("heather", Query{Text: "orchid", Status: "any"}); !slices.Equal(hits, []string{other}) {
 		t.Fatalf("search after purge: %v", hits)
 	}
 

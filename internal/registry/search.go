@@ -18,21 +18,21 @@ import (
 // Query is a search (DESIGN sections 2-5). Every filter is optional and
 // they combine with AND. Visibility is applied before anything else.
 type Query struct {
-	GroupID          string   // exact, or a subtree: finance.*
-	ArtifactID       string   // exact, or a glob with *
-	Kind             []string // short names or full coordinates, any of
-	Version          string   // a version pattern (version.ParsePattern)
-	IncludeSnapshots bool
-	Status           string   // active (default), deprecated, yanked, any
-	TagsAll          []string // exact tags or namespace wildcards (source:*)
-	TagsAny          []string
-	TagsNone         []string
-	Text             string   // full-text search over coordinates, summaries and searchable fields
-	Audience         []string // personal, team, shared, system
-	Latest           bool     // only the highest matching version per artifact
-	LatestMatching   bool     // tag filters pick the newest version that has the tags
-	Limit            int      // default 50, at most 500
-	Cursor           string   // from a previous Results.Next
+	GroupID        string   // exact, or a subtree: finance.*
+	ArtifactID     string   // exact, or a glob with *
+	Kind           []string // short names or full coordinates, any of
+	Version        string   // a version pattern (version.ParsePattern)
+	All            bool     // every matching version, not just the current ones; with no Status, active and deprecated
+	Status         string   // active (default), deprecated, yanked, any
+	TagsAll        []string // exact tags or namespace wildcards (source:*)
+	TagsAny        []string
+	TagsNone       []string
+	Text           string   // full-text search over coordinates, summaries and searchable fields
+	Audience       []string // personal, team, shared, system
+	Latest         bool     // only the highest of the versions picked per artifact
+	LatestMatching bool     // tag filters pick the newest version that has the tags
+	Limit          int      // default 50, at most 500
+	Cursor         string   // from a previous Results.Next
 }
 
 // Hit is one search result.
@@ -108,8 +108,6 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 	match := ""
 	if strings.TrimSpace(q.Text) != "" {
 		match = ftsQuery(q.Text)
-		where = append(where, `v.pk IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)`)
-		args = append(args, match)
 	}
 	// Search never needs bodies: content is not read.
 	rows, err := db.QueryContext(ctx, `SELECT `+rowColsNoContent+` WHERE `+strings.Join(where, " AND ")+`
@@ -131,12 +129,6 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 		return nil, err
 	}
 
-	var ranks map[int64]float64
-	if match != "" {
-		if ranks, err = textRanks(ctx, db, match, all); err != nil {
-			return nil, err
-		}
-	}
 	v := newViewer(ctx, db, p)
 	var cands []*candidate
 	for _, r := range all {
@@ -152,16 +144,33 @@ func (s *Service) Search(ctx context.Context, p *Principal, q Query) (*Results, 
 		if len(q.Audience) > 0 && !slices.Contains(q.Audience, aud) {
 			continue
 		}
-		cands = append(cands, &candidate{row: r, audience: aud, rank: ranks[r.pk]})
+		cands = append(cands, &candidate{row: r, audience: aud})
 	}
 	if err := loadTags(ctx, db, cands); err != nil {
 		return nil, err
 	}
-	cands = tagFilter(q, cands)
-	if q.Latest || q.LatestMatching {
+	// With latestMatching the tags choose among every version; otherwise
+	// they apply to the versions picked, so an old, superseded version is
+	// never the answer.
+	if q.LatestMatching {
+		cands = tagFilter(q, cands)
+	}
+	if !q.All {
+		cands = currentPerArtifact(cands)
+	}
+	// Text applies after the pick too, for the same reason.
+	if match != "" {
+		if cands, err = textFilter(ctx, db, match, cands); err != nil {
+			return nil, err
+		}
+	}
+	if !q.LatestMatching {
+		cands = tagFilter(q, cands)
+	}
+	if q.Latest {
 		cands = latestPerArtifact(cands)
 	}
-	if ranks != nil {
+	if match != "" {
 		sortByRelevance(cands)
 	}
 
@@ -240,17 +249,21 @@ func (s *Service) filters(ctx context.Context, q querier, qu Query, pat version.
 		where = append(where, `v.minor = ?`)
 		args = append(args, minor)
 	}
-	if qu.IncludeSnapshots {
-		where = append(where, `v.state IN ('release','snapshot')`)
-	} else {
-		where = append(where, `v.state = 'release'`)
-	}
+	// Promoted SNAPSHOTs (the drafts a release was made from) never match.
+	where = append(where, `v.state IN ('release','snapshot')`)
 	purged := ""
 	if tombstones {
 		purged = ` OR v.status = 'purged'`
 	}
 	switch st := qu.Status; st {
-	case "", "active":
+	case "":
+		if qu.All {
+			// Everything still in use: not yanked, not purged.
+			where = append(where, `(v.status IN ('active','deprecated')`+purged+`)`)
+		} else {
+			where = append(where, `(v.status = 'active'`+purged+`)`)
+		}
+	case "active":
 		where = append(where, `(v.status = 'active'`+purged+`)`)
 	case "deprecated", "yanked":
 		where = append(where, `(v.status = ?`+purged+`)`)
@@ -326,45 +339,70 @@ func loadTags(ctx context.Context, q querier, cands []*candidate) error {
 	return rows.Err()
 }
 
-// tagFilter is level 2 (DESIGN section 3). By default each artifact
-// contributes at most one version: its newest release among the level 1
-// matches (or its newest version, SNAPSHOTs included, with
-// includeSnapshots), and only if that version has the tags, so an old,
-// superseded version is never the answer. With latestMatching, each version is
-// matched on its own tags (and latest keeps the newest that has them).
+// tagFilter is level 2 (DESIGN section 3): each candidate is matched on
+// its own tags.
 func tagFilter(q Query, cands []*candidate) []*candidate {
 	all, anyOf, none := lower(q.TagsAll), lower(q.TagsAny), lower(q.TagsNone)
 	if len(all)+len(anyOf)+len(none) == 0 {
 		return cands
 	}
-	match := func(tags []string) bool {
-		has := func(want string) bool {
-			if ns, wild := strings.CutSuffix(want, ":*"); wild {
-				return slices.ContainsFunc(tags, func(t string) bool { return strings.HasPrefix(t, ns+":") })
-			}
-			return slices.Contains(tags, want)
+	has := func(tags []string, want string) bool {
+		if ns, wild := strings.CutSuffix(want, ":*"); wild {
+			return slices.ContainsFunc(tags, func(t string) bool { return strings.HasPrefix(t, ns+":") })
 		}
-		for _, t := range all {
-			if !has(t) {
-				return false
-			}
-		}
-		if len(anyOf) > 0 && !slices.ContainsFunc(anyOf, has) {
-			return false
-		}
-		return !slices.ContainsFunc(none, has)
+		return slices.Contains(tags, want)
 	}
-	if q.LatestMatching {
-		return slices.DeleteFunc(cands, func(c *candidate) bool { return !match(c.tags) })
-	}
-	decided := map[int64]bool{}
 	return slices.DeleteFunc(cands, func(c *candidate) bool {
-		if decided[c.artifactPK] || (c.state != "release" && !q.IncludeSnapshots) {
+		for _, t := range all {
+			if !has(c.tags, t) {
+				return true
+			}
+		}
+		if len(anyOf) > 0 && !slices.ContainsFunc(anyOf, func(t string) bool { return has(c.tags, t) }) {
 			return true
 		}
-		decided[c.artifactPK] = true // candidates arrive newest first
-		return !match(c.tags)
+		return slices.ContainsFunc(none, func(t string) bool { return has(c.tags, t) })
 	})
+}
+
+// currentPerArtifact keeps each artifact's current versions: its newest
+// release and, only when it is newer than that release, its newest
+// SNAPSHOT (the same pick as the index). Candidates arrive grouped by
+// artifact, newest first.
+func currentPerArtifact(cands []*candidate) []*candidate {
+	keep := map[int64]bool{}
+	for i := 0; i < len(cands); {
+		j := i
+		var rows []*row
+		for ; j < len(cands) && cands[j].artifactPK == cands[i].artifactPK; j++ {
+			rows = append(rows, cands[j].row)
+		}
+		for _, r := range pickIndex(rows, false) {
+			keep[r.pk] = true
+		}
+		i = j
+	}
+	return slices.DeleteFunc(cands, func(c *candidate) bool { return !keep[c.pk] })
+}
+
+// textFilter keeps the candidates the text matches and records their rank.
+func textFilter(ctx context.Context, q querier, match string, cands []*candidate) ([]*candidate, error) {
+	if len(cands) == 0 {
+		return cands, nil
+	}
+	rows := make([]*row, len(cands))
+	for i, c := range cands {
+		rows[i] = c.row
+	}
+	ranks, err := textRanks(ctx, q, match, rows)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(cands, func(c *candidate) bool {
+		r, ok := ranks[c.pk]
+		c.rank = r
+		return !ok
+	}), nil
 }
 
 func lower(tags []string) []string {

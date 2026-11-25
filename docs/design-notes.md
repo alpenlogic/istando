@@ -51,9 +51,8 @@ These are the cases implementations commonly get wrong: matching
 We match on integer parts.
 
 **SNAPSHOTs and wildcards:**
-- Wildcard patterns return **RELEASEs only** by default.
-- `includeSnapshots: true` adds SNAPSHOTs that match the numeric parts
-  (`1.2.x` then also returns `1.2.4-SNAPSHOT`).
+- Wildcard patterns match SNAPSHOTs and RELEASEs alike (`1.2.x` matches
+  `1.2.4-SNAPSHOT`); result shaping then picks the current ones.
 - An exact pattern means exactly what it says: `1.2.3` is the release and
   `1.2.3-SNAPSHOT` is the snapshot.
 
@@ -66,9 +65,16 @@ but is accepted, because a trailing wildcard means "everything below".
 
 - **Sort:** semver descending within each artifact; artifacts by
   `groupId:artifactId`.
-- `latest: true` returns only the **highest matching version per
-  artifact**: `finance.*`, kind `skill`, version `1.x`, `latest: true`
-  gives the newest 1.x release of every finance skill.
+- **Default: the current versions.** Each artifact gives its **newest
+  matching release**, plus its **newest matching SNAPSHOT only when that
+  is newer** than the release. If the release is newer, only the release
+  is returned. This is the same pick as `get_index`.
+- `all: true` returns **every matching version**, releases and
+  SNAPSHOTs, that is not yanked and not a tombstone (active and
+  deprecated). A `status` given with it still decides.
+- `latest: true` keeps only the **highest** of the versions picked per
+  artifact: `finance.*`, kind `skill`, version `1.x`, `latest: true`
+  gives the newest 1.x version of every finance skill.
 - `status` filter: `active` (default), `deprecated`, `yanked`, or `any`.
   Deprecated and yanked versions are excluded by default. An exact
   version lookup returns them anyway, with their status shown. Purged
@@ -99,11 +105,12 @@ the level 1 filters on the same version rows.
 
 - Exact tag (`source:yahoo`) or namespace wildcard (`source:*`).
 - Tags are normalized to lowercase on write and on query.
-- **Default: each artifact contributes at most one version, its newest
-  release among the level 1 matches (status filter included), and only
-  if that release has the tags.** An artifact whose newest release lacks
-  the tag is not returned, even if an older version has it. That way an
-  old, superseded version is never surfaced as the answer.
+- **Default: tags apply to each artifact's current versions** (the
+  newest release among the level 1 matches, status filter included, and
+  a newer SNAPSHOT), each on its own tags. An artifact whose current
+  versions lack the tag is not returned, even if an older version has it.
+  That way an old, superseded version is never surfaced as the answer.
+  With `all`, every version is matched on its own tags.
 - `latestMatching: true` instead matches every version on its own tags
   (with `latest`, the newest version that has them). Use it to find, for
   example, the last release that was tagged `stable`.
@@ -122,6 +129,8 @@ the level 1 filters on the same version rows.
     - prompt and policy summaries.
 - These are the fields written to help agents choose, so text search
   doubles as search by purpose.
+- Text applies **after** the current versions are picked, so text that
+  only a superseded version has finds nothing unless `all` is set.
 - The index is an external-content FTS5 table over `search_text` (section
   6). Its rows are kept in sync by triggers, so SNAPSHOT edits and purges
   update it.
@@ -138,7 +147,7 @@ the level 1 filters on the same version rows.
   "artifactId": "stock*",
   "kind": ["skill", "workflow"],
   "version": "1.x",
-  "includeSnapshots": false,
+  "all": false,
   "status": "active",
   "tagsAll": ["source:yahoo"],
   "tagsAny": [],

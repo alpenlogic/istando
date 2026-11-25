@@ -226,21 +226,21 @@ type Kinds struct {
 
 // Query is a search (DESIGN sections 2-5).
 type Query struct {
-	GroupID          string   `json:"groupId,omitempty"`
-	ArtifactID       string   `json:"artifactId,omitempty"`
-	Kind             []string `json:"kind,omitempty"`
-	Version          string   `json:"version,omitempty"`
-	IncludeSnapshots bool     `json:"includeSnapshots,omitempty"`
-	Status           string   `json:"status,omitempty"`
-	TagsAll          []string `json:"tagsAll,omitempty"`
-	TagsAny          []string `json:"tagsAny,omitempty"`
-	TagsNone         []string `json:"tagsNone,omitempty"`
-	Text             string   `json:"text,omitempty"`
-	Audience         []string `json:"audience,omitempty"`
-	Latest           bool     `json:"latest,omitempty"`
-	LatestMatching   bool     `json:"latestMatching,omitempty"`
-	Limit            int      `json:"limit,omitempty"`
-	Cursor           string   `json:"cursor,omitempty"`
+	GroupID        string   `json:"groupId,omitempty"`
+	ArtifactID     string   `json:"artifactId,omitempty"`
+	Kind           []string `json:"kind,omitempty"`
+	Version        string   `json:"version,omitempty"`
+	All            bool     `json:"all,omitempty"`
+	Status         string   `json:"status,omitempty"`
+	TagsAll        []string `json:"tagsAll,omitempty"`
+	TagsAny        []string `json:"tagsAny,omitempty"`
+	TagsNone       []string `json:"tagsNone,omitempty"`
+	Text           string   `json:"text,omitempty"`
+	Audience       []string `json:"audience,omitempty"`
+	Latest         bool     `json:"latest,omitempty"`
+	LatestMatching bool     `json:"latestMatching,omitempty"`
+	Limit          int      `json:"limit,omitempty"`
+	Cursor         string   `json:"cursor,omitempty"`
 }
 
 // Hit is one search result.

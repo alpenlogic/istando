@@ -33,7 +33,7 @@ const usage = `usage: istando [-server URL] [-token-file F] [-ca-file PEM] COMMA
 
 Reading
   get COORD [-depth N]                     an entry and its neighborhood, as JSON
-  search [WORDS] [-kind K] [-group G] [-snapshots] [-status S]
+  search [WORDS] [-kind K] [-group G] [-all] [-status S]
   resolve COORD [-allow-yanked]            exact versions it depends on
 
 Confirming what an agent asked for (paste the command it printed)
@@ -179,13 +179,13 @@ func (c *command) dispatch(args []string) error {
 		fs := flag.NewFlagSet(name, flag.ContinueOnError)
 		kind := fs.String("kind", "", "")
 		group := fs.String("group", "", "")
-		snaps := fs.Bool("snapshots", false, "")
+		all := fs.Bool("all", false, "")
 		status := fs.String("status", "", "")
 		pos, err := flags(fs, args, -1)
 		if err != nil {
 			return err
 		}
-		q := api.Query{Text: strings.Join(pos, " "), GroupID: *group, IncludeSnapshots: *snaps, Status: *status}
+		q := api.Query{Text: strings.Join(pos, " "), GroupID: *group, All: *all, Status: *status}
 		if *kind != "" {
 			q.Kind = []string{*kind}
 		}

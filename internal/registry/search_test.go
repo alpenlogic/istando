@@ -50,15 +50,17 @@ func TestSearch(t *testing.T) {
 		q    Query
 		want string
 	}{
+		// Each artifact's newest release, plus its newest SNAPSHOT when newer.
 		{"subtree and kind", Query{GroupID: "user.heather", Kind: []string{"text"}},
-			"user.heather:alpha:1.1.0 user.heather:alpha:1.0.0 user.heather:beta:1.20.0 user.heather:old:1.0.0"},
-		{"1.2.x is not 1.20.0", Query{GroupID: "user.heather", Version: "1.2.x"}, ""},
-		{"1.2.x with snapshots", Query{GroupID: "user.heather", Version: "1.2.x", IncludeSnapshots: true}, "user.heather:alpha:1.2.0-SNAPSHOT"},
+			"user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0 user.heather:beta:1.20.0 user.heather:old:1.0.0"},
+		{"all", Query{GroupID: "user.heather", Kind: []string{"text"}, All: true},
+			"user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0 user.heather:alpha:1.0.0 user.heather:beta:1.20.0 user.heather:old:1.0.0"},
+		{"1.2.x is not 1.20.0", Query{GroupID: "user.heather", Version: "1.2.x"}, "user.heather:alpha:1.2.0-SNAPSHOT"},
+		{"1.1.x", Query{GroupID: "user.heather", Version: "1.1.x"}, "user.heather:alpha:1.1.0"},
 		{"1.x", Query{ArtifactID: "beta", Version: "1.x"}, "user.heather:beta:1.20.0"},
 		{"exact snapshot", Query{ArtifactID: "alpha", Version: "1.2.0-SNAPSHOT"}, "user.heather:alpha:1.2.0-SNAPSHOT"},
-		{"glob", Query{ArtifactID: "al*"}, "user.heather:alpha:1.1.0 user.heather:alpha:1.0.0"},
-		{"latest", Query{ArtifactID: "al*", Latest: true}, "user.heather:alpha:1.1.0"},
-		{"latest with snapshots", Query{ArtifactID: "al*", Latest: true, IncludeSnapshots: true}, "user.heather:alpha:1.2.0-SNAPSHOT"},
+		{"glob", Query{ArtifactID: "al*"}, "user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0"},
+		{"latest", Query{ArtifactID: "al*", Latest: true}, "user.heather:alpha:1.2.0-SNAPSHOT"},
 		{"team group", Query{GroupID: "finance.*"}, "finance:gamma:2.0.0"},
 		{"audience", Query{Audience: []string{"team"}}, "finance:gamma:2.0.0"},
 		{"invisible is absent", Query{GroupID: "user.carol"}, ""},
@@ -69,10 +71,12 @@ func TestSearch(t *testing.T) {
 		{"tag only on an older release", Query{TagsAll: []string{"stable"}}, ""},
 		{"latestMatching", Query{TagsAll: []string{"stable"}, LatestMatching: true}, "user.heather:alpha:1.0.0"},
 		{"namespace wildcard", Query{TagsAny: []string{"SOURCE:*"}, Latest: true}, "user.heather:alpha:1.1.0"},
-		{"tagsNone", Query{GroupID: "user.heather", TagsNone: []string{"experimental", "source:*"}}, "user.heather:beta:1.20.0"},
+		{"tagsNone", Query{GroupID: "user.heather", TagsNone: []string{"experimental", "source:*"}}, "user.heather:alpha:1.2.0-SNAPSHOT user.heather:beta:1.20.0"},
 		// The SNAPSHOT is alpha's newest version; it has no tags.
-		{"tags with snapshots", Query{TagsAny: []string{"source:yahoo"}, IncludeSnapshots: true}, ""},
-		{"tagsNone with snapshots", Query{ArtifactID: "alpha", TagsNone: []string{"stable"}, IncludeSnapshots: true}, "user.heather:alpha:1.2.0-SNAPSHOT"},
+		// The SNAPSHOT lacks the tag; the release beside it has it.
+		{"tags on the current release", Query{TagsAny: []string{"source:yahoo"}}, "user.heather:alpha:1.1.0"},
+		{"tags, all", Query{TagsAny: []string{"source:yahoo"}, All: true}, "user.heather:alpha:1.1.0 user.heather:alpha:1.0.0"},
+		{"tagsNone", Query{ArtifactID: "alpha", TagsNone: []string{"stable"}}, "user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0"},
 		{"system entries", Query{GroupID: "registry.kind", ArtifactID: "text"}, "registry.kind:text:1.0.0"},
 	}
 	for _, tt := range tests {
@@ -98,9 +102,12 @@ func TestSearchStatus(t *testing.T) {
 		q    Query
 		want string
 	}{
-		{Query{ArtifactID: "alpha"}, "user.heather:alpha:1.0.0"},
+		{Query{ArtifactID: "alpha"}, "user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.0.0"},
 		{Query{ArtifactID: "alpha", Status: "yanked"}, "user.heather:alpha:1.1.0"},
-		{Query{ArtifactID: "alpha", Status: "any"}, "user.heather:alpha:1.1.0 user.heather:alpha:1.0.0"},
+		{Query{ArtifactID: "alpha", Status: "any"}, "user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0"},
+		{Query{ArtifactID: "alpha", Status: "any", All: true}, "user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.1.0 user.heather:alpha:1.0.0"},
+		// all leaves out what was yanked.
+		{Query{ArtifactID: "alpha", All: true}, "user.heather:alpha:1.2.0-SNAPSHOT user.heather:alpha:1.0.0"},
 		// An exact lookup returns it anyway.
 		{Query{ArtifactID: "alpha", Version: "1.1.0"}, "user.heather:alpha:1.1.0"},
 		// The newest active release is now 1.0.0, which is tagged stable.
@@ -151,7 +158,7 @@ func TestSearchRelated(t *testing.T) {
 		Summary: "A record.", Body: []byte(`{"type":"object"}`)})
 	e.create("heather", Write{GroupID: "user.heather", ArtifactID: "rows", Version: "1.0.0-SNAPSHOT", Kind: "csv", Summary: "Rows.",
 		Metadata: map[string]any{"rowSchemaRef": schema.Coord}, Body: []byte("a\n1\n")})
-	res, err := e.svc.Search(e.ctx, e.as("heather"), Query{GroupID: "user.heather", IncludeSnapshots: true})
+	res, err := e.svc.Search(e.ctx, e.as("heather"), Query{GroupID: "user.heather"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,18 +228,15 @@ func TestSearchRelatedAfterPromotion(t *testing.T) {
 	}
 }
 
-// Before anything is promoted, tag search with includeSnapshots finds the
-// tagged SNAPSHOTs (it used to return nothing).
+// Before anything is promoted, tag search finds the tagged SNAPSHOTs (it
+// used to return nothing).
 func TestSearchTagsOnSnapshots(t *testing.T) {
 	e := searchEnv(t)
 	w := text("user.heather", "draft", "0.1.0-SNAPSHOT", "unreleased")
 	w.Tags = []string{"finance"}
 	e.create("heather", w)
-	if got := strings.Join(e.search("heather", Query{TagsAny: []string{"finance"}, IncludeSnapshots: true}), " "); got != "user.heather:draft:0.1.0-SNAPSHOT" {
+	if got := strings.Join(e.search("heather", Query{TagsAny: []string{"finance"}}), " "); got != "user.heather:draft:0.1.0-SNAPSHOT" {
 		t.Fatalf("got %q", got)
-	}
-	if got := e.search("heather", Query{TagsAny: []string{"finance"}}); len(got) != 0 {
-		t.Fatalf("without includeSnapshots: %v", got)
 	}
 }
 
@@ -252,5 +256,39 @@ func TestGetOnlySnapshots(t *testing.T) {
 	_, err = e.svc.Get(e.ctx, e.as("heather"), "user.heather:nothing", GetOptions{})
 	if got := wantCode(t, err, CodeNotFound); got.Msg != "user.heather:nothing not found" {
 		t.Fatalf("msg: %s", got.Msg)
+	}
+}
+
+// By default each artifact gives its newest release, plus its newest
+// SNAPSHOT only when that is newer; all gives everything not yanked.
+func TestSearchCurrentVersions(t *testing.T) {
+	e := newEnv(t, true)
+	e.create("heather", text("user.heather", "old-draft", "0.1.0-SNAPSHOT", "early idea"))
+	e.release("heather", "user.heather", "old-draft", "1.0.0", "shipped idea")
+	e.release("heather", "user.heather", "next", "1.0.0", "first")
+	e.create("heather", text("user.heather", "next", "1.1.0-SNAPSHOT", "second, with backport notes"))
+	e.create("heather", text("user.heather", "next", "1.2.0-SNAPSHOT", "third"))
+	e.release("heather", "user.heather", "dep", "1.0.0", "one")
+	e.release("heather", "user.heather", "dep", "2.0.0", "two")
+	if err := e.svc.SetStatus(e.ctx, e.as("heather"), "user.heather:dep:1.0.0", Deprecate, "use 2", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		q    Query
+		want string
+	}{
+		{"release newer than the SNAPSHOT", Query{ArtifactID: "old-draft"}, "user.heather:old-draft:1.0.0"},
+		{"SNAPSHOT newer than the release", Query{ArtifactID: "next"}, "user.heather:next:1.2.0-SNAPSHOT user.heather:next:1.0.0"},
+		{"all", Query{ArtifactID: "next", All: true}, "user.heather:next:1.2.0-SNAPSHOT user.heather:next:1.1.0-SNAPSHOT user.heather:next:1.0.0"},
+		{"all, old SNAPSHOT under a release", Query{ArtifactID: "old-draft", All: true}, "user.heather:old-draft:1.0.0 user.heather:old-draft:0.1.0-SNAPSHOT"},
+		{"all includes deprecated", Query{ArtifactID: "dep", All: true}, "user.heather:dep:2.0.0 user.heather:dep:1.0.0"},
+		// Text that only a superseded version has is not current.
+		{"text on an old version", Query{Text: "backport"}, ""},
+		{"text on an old version, all", Query{Text: "backport", All: true}, "user.heather:next:1.1.0-SNAPSHOT"},
+	} {
+		if got := strings.Join(e.search("heather", tt.q), " "); got != tt.want {
+			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }

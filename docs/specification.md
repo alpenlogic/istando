@@ -428,7 +428,10 @@ column says whether an agent may even prepare that request.
   changed after the write shows up before promotion refuses it.
   `resolve` warns for each SNAPSHOT dependency, since it can still change.
 - **Consumers should run only RELEASEs** of executable kinds.
-- **Search and get return RELEASEs by default.** SNAPSHOTs are opt-in.
+- **Search returns the current versions by default:** each artifact's
+  newest release, plus its newest SNAPSHOT only when that is newer.
+  `all` returns every version that is not yanked or purged. `get` on
+  `g:a` or a floating version resolves to RELEASEs only.
 - **Every entry is returned with provenance:** author, promoter, release
   date.
 
@@ -498,8 +501,9 @@ column says whether an agent may even prepare that request.
 Details in design-notes.md sections 2–5.
 - **Level 1:** groupId (exact or subtree), artifactId (exact or glob),
   kind, version pattern (`1.2.3`, `1.2.x`, `1.x`), status, audience.
-- **Level 2:** tags. They apply to the newest active RELEASE of each
-  artifact by default; `latestMatching` is an option.
+- **Level 2:** tags. They apply to each artifact's current versions by
+  default (the newest active RELEASE and a newer SNAPSHOT), or every
+  version with `all`; `latestMatching` is an option.
 - **Level 3: text.** FTS5 over coordinates, `summary` and each kind's
   searchable fields (descriptions, tool descriptions, capabilities).
   **Phase 2:** local-model embeddings of the same text.
