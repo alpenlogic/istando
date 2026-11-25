@@ -610,6 +610,11 @@ prefix: clients already namespace by server name (Claude Code shows
   promote).
 - `deprecate`, `yank`, `unyank` (same rule as promotion).
 - `relate` / `unrelate` (manual edges only).
+- `set_name`, `alias` / `unalias`: an artifact's display name and the
+  other names it is found by. They belong to the artifact, not a
+  version, and are for search only: never an address, never unique.
+  They need write access to the group, are scanned like a summary, and a
+  purge with leaked text clears any name or alias that holds it.
 - `tag` / `untag`.
 
 **People only** (CLI or UI with a user token):

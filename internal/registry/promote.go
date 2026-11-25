@@ -212,8 +212,8 @@ func (s *Service) promote(ctx context.Context, tx *sql.Tx, p *Principal, r *row,
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO search_text (version_pk, group_id, artifact_id, summary, fields)
-		SELECT ?, group_id, artifact_id, summary, fields FROM search_text WHERE version_pk = ?`, pk, r.pk); err != nil {
+		INSERT INTO search_text (version_pk, group_id, artifact_id, summary, fields, names)
+		SELECT ?, group_id, artifact_id, summary, fields, names FROM search_text WHERE version_pk = ?`, pk, r.pk); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE version SET state = 'promoted' WHERE pk = ?`, r.pk); err != nil {

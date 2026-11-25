@@ -120,12 +120,12 @@ func TestIndex(t *testing.T) {
 func TestIndexEntryName(t *testing.T) {
 	r := &row{group: "g", art: "a", state: "release", status: "active",
 		summary: sql.NullString{String: "s", Valid: true}, metadata: sql.NullString{String: `{"name":"Pretty name"}`, Valid: true}}
-	e, err := indexEntry(r)
+	e, err := indexEntry(r, "", nil)
 	if err != nil || e.Name != "Pretty name" || e.Summary != "s" || e.Status != "" {
 		t.Fatalf("%+v %v", e, err)
 	}
 	r.metadata = sql.NullString{}
-	if e, _ := indexEntry(r); e.Name != "a" {
+	if e, _ := indexEntry(r, "", nil); e.Name != "a" {
 		t.Fatalf("fallback name: %+v", e)
 	}
 }

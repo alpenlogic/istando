@@ -365,6 +365,9 @@ func (c *command) purge(args []string) error {
 	for _, d := range plan.Dependents {
 		c.printf("  breaks  %s (depends on it)\n", d)
 	}
+	for _, n := range plan.Unnamed {
+		c.printf("  unname  %s (its name or an alias holds the leaked text)\n", n)
+	}
 	if err := c.confirm("This cannot be undone. Type "+coord+" to purge: ", coord); err != nil {
 		return err
 	}

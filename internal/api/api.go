@@ -20,6 +20,9 @@
 //	POST   /v1/entries/{coord}/untag      Tags           istando.untag
 //	POST   /v1/entries/{coord}/relate     Relation       istando.relate
 //	POST   /v1/entries/{coord}/unrelate   Relation       istando.unrelate
+//	POST   /v1/entries/{coord}/name       Name           istando.set_name
+//	POST   /v1/entries/{coord}/alias      Aliases        istando.alias
+//	POST   /v1/entries/{coord}/unalias    Aliases        istando.unalias
 //
 // Every request except health carries "Authorization: Bearer ist_…". A
 // refusal is an Error with an HTTP status that matches its code.
@@ -168,6 +171,17 @@ type Tags struct {
 	Tags []string `json:"tags"`
 }
 
+// Name is a set_name request; the path's coordinate is the artifact
+// (groupId:artifactId). An empty name clears it.
+type Name struct {
+	Name string `json:"name"`
+}
+
+// Aliases is an alias or unalias request on the path's artifact.
+type Aliases struct {
+	Aliases []string `json:"aliases"`
+}
+
 // Relation is a relate or unrelate request; the subject is the path's
 // coordinate (any coordinate of the artifact).
 type Relation struct {
@@ -247,10 +261,11 @@ type IndexQuery struct {
 
 // IndexEntry is one line of the index. Status is empty when active.
 type IndexEntry struct {
-	Coord   string `json:"coord"`
-	Name    string `json:"name"`
-	Summary string `json:"summary,omitempty"`
-	Status  string `json:"status,omitempty"`
+	Coord   string   `json:"coord"`
+	Name    string   `json:"name"`
+	Aliases []string `json:"aliases,omitempty"`
+	Summary string   `json:"summary,omitempty"`
+	Status  string   `json:"status,omitempty"`
 }
 
 // Index is a page of the index; Next is empty on the last page.
@@ -264,6 +279,8 @@ type Index struct {
 type Entry struct {
 	Coord        string         `json:"coord"`
 	ResolvedFrom string         `json:"resolvedFrom,omitempty"`
+	Name         string         `json:"name,omitempty"`
+	Aliases      []string       `json:"aliases,omitempty"`
 	Kind         string         `json:"kind"`
 	State        string         `json:"state"`
 	Status       string         `json:"status"`
@@ -430,6 +447,7 @@ type PurgePlan struct {
 	Purged     []string `json:"purged,omitempty"`
 	Deleted    []string `json:"deleted,omitempty"`
 	Dependents []string `json:"dependents,omitempty"`
+	Unnamed    []string `json:"unnamed,omitempty"`
 	Digest     string   `json:"digest"`
 	Applied    bool     `json:"applied"`
 }

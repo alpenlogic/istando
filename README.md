@@ -140,7 +140,8 @@ claude mcp add istando -- "$PWD/bin/istando-mcp" -server http://127.0.0.1:8740 -
 
 The tools are `search`, `get_index`, `get`, `resolve`, `list_kinds`,
 `create_snapshot`, `update_snapshot`, `delete_snapshot`, `promote`, `deprecate`, `yank`,
-`unyank`, `tag`, `untag`, `relate` and `unrelate`.
+`unyank`, `tag`, `untag`, `relate`, `unrelate`, `set_name`, `alias` and
+`unalias`.
 
 An agent never releases anything on its own. When it asks, it gets back
 the exact command for you to run after reviewing the entry, for example

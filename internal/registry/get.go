@@ -13,6 +13,8 @@ import (
 type Entry struct {
 	Coord        string
 	ResolvedFrom string // the floating or artifact coordinate asked for, if any
+	Name         string // the artifact's display name, if set
+	Aliases      []string
 	Kind         string
 	State        string // snapshot, promoted or release
 	Status       string // active, deprecated, yanked, purged
@@ -123,6 +125,9 @@ func (s *Service) Get(ctx context.Context, p *Principal, coord string, opt GetOp
 		return e, nil
 	}
 	e.Summary, e.Body = r.summary.String, r.content
+	if e.Name, e.Aliases, err = artifactNames(ctx, db, r.artifactPK); err != nil {
+		return nil, err
+	}
 	if e.Metadata, err = r.meta(); err != nil {
 		return nil, err
 	}

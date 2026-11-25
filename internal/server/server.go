@@ -51,6 +51,9 @@ func New(svc *registry.Service, ping func(context.Context) error, log *slog.Logg
 	s.route("POST /v1/entries/{coord}/untag", s.tag(false))
 	s.route("POST /v1/entries/{coord}/relate", s.relate(true))
 	s.route("POST /v1/entries/{coord}/unrelate", s.relate(false))
+	s.route("POST /v1/entries/{coord}/name", s.setName)
+	s.route("POST /v1/entries/{coord}/alias", s.alias(true))
+	s.route("POST /v1/entries/{coord}/unalias", s.alias(false))
 	s.adminRoutes()
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &api.Error{Code: api.CodeNotFound, Message: "no such route"})
@@ -344,6 +347,28 @@ func (s *Server) tag(add bool) handler {
 			f = s.svc.Tag
 		}
 		return http.StatusOK, nil, f(r.Context(), p, r.PathValue("coord"), in.Tags)
+	}
+}
+
+func (s *Server) setName(r *http.Request, p *registry.Principal) (int, any, error) {
+	var in api.Name
+	if err := decode(r, &in); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, nil, s.svc.SetName(r.Context(), p, r.PathValue("coord"), in.Name)
+}
+
+func (s *Server) alias(add bool) handler {
+	return func(r *http.Request, p *registry.Principal) (int, any, error) {
+		var in api.Aliases
+		if err := decode(r, &in); err != nil {
+			return 0, nil, err
+		}
+		f := s.svc.Unalias
+		if add {
+			f = s.svc.Alias
+		}
+		return http.StatusOK, nil, f(r.Context(), p, r.PathValue("coord"), in.Aliases)
 	}
 }
 

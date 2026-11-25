@@ -152,7 +152,7 @@ func (s *Server) purge(r *http.Request, p *registry.Principal) (int, any, error)
 		return 0, nil, err
 	}
 	return http.StatusOK, &api.PurgePlan{Purged: plan.Purged, Deleted: plan.Deleted, Dependents: plan.Dependents,
-		Digest: plan.Digest, Applied: plan.Applied}, nil
+		Unnamed: plan.Unnamed, Digest: plan.Digest, Applied: plan.Applied}, nil
 }
 
 func (s *Server) allowScan(r *http.Request, p *registry.Principal) (int, any, error) {

@@ -494,8 +494,12 @@ func (s *Service) writeSnapshot(ctx context.Context, tx *sql.Tx, p *Principal, a
 	if _, err := tx.ExecContext(ctx, `DELETE FROM search_text WHERE version_pk = ?`, vpk); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO search_text (version_pk, group_id, artifact_id, summary, fields) VALUES (?, ?, ?, ?, ?)`,
-		vpk, e.GroupID, e.ArtifactID, nullString(e.Summary), nullString(searchFields(e, k)))
+	names, err := namesText(ctx, tx, artPK)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO search_text (version_pk, group_id, artifact_id, summary, fields, names) VALUES (?, ?, ?, ?, ?, ?)`,
+		vpk, e.GroupID, e.ArtifactID, nullString(e.Summary), nullString(searchFields(e, k)), names)
 	return err
 }
 

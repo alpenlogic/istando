@@ -41,7 +41,7 @@ func fromError(e *registry.Error) *api.Error {
 }
 
 func fromEntry(e *registry.Entry) *api.Entry {
-	out := &api.Entry{Coord: e.Coord, ResolvedFrom: e.ResolvedFrom, Kind: e.Kind, State: e.State, Status: e.Status,
+	out := &api.Entry{Coord: e.Coord, ResolvedFrom: e.ResolvedFrom, Name: e.Name, Aliases: e.Aliases, Kind: e.Kind, State: e.State, Status: e.Status,
 		StatusReason: e.StatusReason, ReplacedBy: e.ReplacedBy, Shared: e.Shared, Summary: e.Summary, Tags: e.Tags,
 		Metadata: e.Metadata, ContentType: e.ContentType, Body: string(e.Body), Rev: e.Rev, MAC: e.MAC,
 		Author: e.Author, Promoter: e.Promoter, ReleasedAt: e.ReleasedAt, PurgedBy: e.PurgedBy, PurgedAt: e.PurgedAt,

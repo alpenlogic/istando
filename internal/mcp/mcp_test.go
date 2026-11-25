@@ -130,7 +130,7 @@ func TestProtocol(t *testing.T) {
 			t.Fatalf("%s schema: %v", tl.Name, tl.InputSchema)
 		}
 	}
-	want := "search get_index get resolve list_kinds create_snapshot update_snapshot delete_snapshot promote deprecate yank unyank tag untag relate unrelate"
+	want := "search get_index get resolve list_kinds create_snapshot update_snapshot delete_snapshot promote deprecate yank unyank tag untag relate unrelate set_name alias unalias"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("tools: %v", names)
 	}
@@ -180,7 +180,9 @@ func TestTools(t *testing.T) {
 	}
 	var idx api.Index
 	if err := json.Unmarshal([]byte(text(7)), &idx); err != nil || r[7].Result.IsError ||
-		!slices.Contains(idx.Entries, api.IndexEntry{Coord: "user.heather:notes:1.0.0-SNAPSHOT", Name: "notes", Summary: "Notes."}) {
+		!slices.ContainsFunc(idx.Entries, func(e api.IndexEntry) bool {
+			return e.Coord == "user.heather:notes:1.0.0-SNAPSHOT" && e.Name == "notes" && e.Summary == "Notes."
+		}) {
 		t.Fatalf("get_index: %v %s", err, text(7))
 	}
 }

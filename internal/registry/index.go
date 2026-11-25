@@ -25,7 +25,8 @@ type IndexQuery struct {
 // IndexEntry is one line of the index.
 type IndexEntry struct {
 	Coord   string
-	Name    string // metadata.name when the kind has one, else the artifactId
+	Name    string // the artifact's name, else metadata.name when the kind has one, else the artifactId
+	Aliases []string
 	Summary string
 	Status  string // empty when active
 }
@@ -126,8 +127,21 @@ func (s *Service) Index(ctx context.Context, p *Principal, q IndexQuery) (*Index
 	if end < len(picked) {
 		res.Next = encodeCursor(end, qh)
 	}
+	type names struct {
+		name    string
+		aliases []string
+	}
+	byArt := map[int64]*names{}
 	for _, r := range picked[offset:end] {
-		e, err := indexEntry(r)
+		n := byArt[r.artifactPK]
+		if n == nil {
+			n = &names{}
+			if n.name, n.aliases, err = artifactNames(ctx, db, r.artifactPK); err != nil {
+				return nil, err
+			}
+			byArt[r.artifactPK] = n
+		}
+		e, err := indexEntry(r, n.name, n.aliases)
 		if err != nil {
 			return nil, err
 		}
@@ -165,10 +179,14 @@ func pickIndex(vs []*row, all bool) []*row {
 	return out
 }
 
-func indexEntry(r *row) (IndexEntry, error) {
-	e := IndexEntry{Coord: r.coord(), Name: r.art, Summary: r.summary.String}
+func indexEntry(r *row, name string, aliases []string) (IndexEntry, error) {
+	e := IndexEntry{Coord: r.coord(), Name: r.art, Aliases: aliases, Summary: r.summary.String}
 	if r.status != "active" {
 		e.Status = r.status
+	}
+	if name != "" {
+		e.Name = name
+		return e, nil
 	}
 	m, err := r.meta()
 	if err != nil {

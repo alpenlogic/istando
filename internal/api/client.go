@@ -191,6 +191,21 @@ func (c *Client) Relate(ctx context.Context, subject, relation, ref string) erro
 	return c.do(ctx, http.MethodPost, entryPath(subject, "relate"), nil, Relation{Relation: relation, Ref: ref}, nil)
 }
 
+// SetName is istando.set_name.
+func (c *Client) SetName(ctx context.Context, subject, name string) error {
+	return c.do(ctx, http.MethodPost, entryPath(subject, "name"), nil, Name{Name: name}, nil)
+}
+
+// Alias is istando.alias.
+func (c *Client) Alias(ctx context.Context, subject string, aliases []string) error {
+	return c.do(ctx, http.MethodPost, entryPath(subject, "alias"), nil, Aliases{Aliases: aliases}, nil)
+}
+
+// Unalias is istando.unalias.
+func (c *Client) Unalias(ctx context.Context, subject string, aliases []string) error {
+	return c.do(ctx, http.MethodPost, entryPath(subject, "unalias"), nil, Aliases{Aliases: aliases}, nil)
+}
+
 // Unrelate is istando.unrelate.
 func (c *Client) Unrelate(ctx context.Context, subject, relation, ref string) error {
 	return c.do(ctx, http.MethodPost, entryPath(subject, "unrelate"), nil, Relation{Relation: relation, Ref: ref}, nil)

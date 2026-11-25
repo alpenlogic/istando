@@ -47,6 +47,7 @@ type PurgePlan struct {
 	Purged     []string // releases and the promoted SNAPSHOTs they came from: tombstoned
 	Deleted    []string // SNAPSHOTs: deleted outright
 	Dependents []string // entries whose references now fail, dangle or resolve elsewhere
+	Unnamed    []string // artifacts whose name or aliases hold the leaked text: those are cleared
 	Digest     string   // binds a confirm to this plan
 	Applied    bool
 }
@@ -118,7 +119,14 @@ func (s *Service) Purge(ctx context.Context, p *Principal, req PurgeRequest) (*P
 		if plan.Dependents, err = purgeDependents(ctx, tx, purged); err != nil {
 			return err
 		}
-		plan.Digest = digest(plan.Purged, plan.Deleted, plan.Dependents)
+		named, err := leakedNames(ctx, tx, leaked)
+		if err != nil {
+			return err
+		}
+		for _, n := range named {
+			plan.Unnamed = append(plan.Unnamed, n.coord)
+		}
+		plan.Digest = digest(plan.Purged, plan.Deleted, plan.Dependents, plan.Unnamed)
 		if req.Confirm == "" {
 			return errDryRun
 		}
@@ -129,6 +137,9 @@ func (s *Service) Purge(ctx context.Context, p *Principal, req PurgeRequest) (*P
 			if err := s.purgeOne(ctx, tx, p, r, req.Reason); err != nil {
 				return err
 			}
+		}
+		if err := clearLeakedNames(ctx, tx, leaked, named); err != nil {
+			return err
 		}
 		// Audit details never hold content by design; drop any that hold
 		// the leaked text anyway, and those about the purged versions.
@@ -452,4 +463,56 @@ func (s *Service) scrub(ctx context.Context) error {
 		}
 		wait = min(wait*2, 2*time.Second)
 	}
+}
+
+// namedArtifact is an artifact whose name or aliases hold leaked text.
+type namedArtifact struct {
+	pk    int64
+	coord string
+}
+
+// leakedNames finds every artifact whose name or an alias contains the
+// leaked text, whatever the scope: a name is shown wherever the artifact
+// is, so it can't keep leaked text that its versions lose.
+func leakedNames(ctx context.Context, tx *sql.Tx, leaked string) ([]namedArtifact, error) {
+	if leaked == "" {
+		return nil, nil
+	}
+	l := strings.ToLower(leaked)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT pk, group_id || ':' || artifact_id FROM artifact
+		WHERE instr(lower(ifnull(name, '')), ?) > 0
+		   OR pk IN (SELECT artifact_pk FROM artifact_alias WHERE instr(lower(alias), ?) > 0)
+		ORDER BY group_id, artifact_id`, l, l)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []namedArtifact
+	for rows.Next() {
+		var n namedArtifact
+		if err := rows.Scan(&n.pk, &n.coord); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// clearLeakedNames drops the names and aliases that hold the leaked text
+// and reindexes those artifacts' versions.
+func clearLeakedNames(ctx context.Context, tx *sql.Tx, leaked string, named []namedArtifact) error {
+	l := strings.ToLower(leaked)
+	for _, n := range named {
+		if _, err := tx.ExecContext(ctx, `UPDATE artifact SET name = NULL WHERE pk = ? AND instr(lower(name), ?) > 0`, n.pk, l); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM artifact_alias WHERE artifact_pk = ? AND instr(lower(alias), ?) > 0`, n.pk, l); err != nil {
+			return err
+		}
+		if err := refreshNames(ctx, tx, n.pk); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -286,6 +286,50 @@ var tools = []*tool{
 	tagTool("untag", "Remove tags from a version, under the same rule as tag."),
 	relateTool("relate", "Add a manual edge (related-to, supersedes or governed-by) from an artifact to an entry. Manual edges never affect resolve."),
 	relateTool("unrelate", "Remove a manual edge, named as it was added."),
+	{
+		name: "set_name",
+		desc: "Set an artifact's display name, shown by get_index and found by text search. It belongs to the artifact, " +
+			"so it holds across versions. It is never an address. An empty name clears it.",
+		schema: obj([]string{"subject", "name"}, map[string]any{
+			"subject": str("The artifact, as groupId:artifactId."),
+			"name":    str("At most 100 characters; empty clears it."),
+		}),
+		run: func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error) {
+			var a struct {
+				Subject string `json:"subject"`
+				Name    string `json:"name"`
+			}
+			if err := decode(args, &a); err != nil {
+				return nil, err
+			}
+			return nil, c.SetName(ctx, a.Subject, a.Name)
+		},
+	},
+	aliasTool("alias", "Add other names an artifact is found by in text search (get_index, search). Search only: an alias is never an address and need not be unique."),
+	aliasTool("unalias", "Remove aliases from an artifact, ignoring case."),
+}
+
+func aliasTool(name, desc string) *tool {
+	return &tool{
+		name: name, desc: desc,
+		schema: obj([]string{"subject", "aliases"}, map[string]any{
+			"subject": str("The artifact, as groupId:artifactId."),
+			"aliases": strs("Aliases, each at most 64 characters; at most 32 per artifact."),
+		}),
+		run: func(ctx context.Context, c *api.Client, args json.RawMessage) (any, error) {
+			var a struct {
+				Subject string   `json:"subject"`
+				Aliases []string `json:"aliases"`
+			}
+			if err := decode(args, &a); err != nil {
+				return nil, err
+			}
+			if name == "alias" {
+				return nil, c.Alias(ctx, a.Subject, a.Aliases)
+			}
+			return nil, c.Unalias(ctx, a.Subject, a.Aliases)
+		},
+	}
 }
 
 func tagTool(name, desc string) *tool {
