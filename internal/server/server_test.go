@@ -339,3 +339,12 @@ func TestPersonActionsNeedTouchID(t *testing.T) {
 		t.Fatalf("search asked: %v", err)
 	}
 }
+
+// Search tools from before the current-versions default still send
+// includeSnapshots; it is ignored, not refused.
+func TestSearchIgnoresIncludeSnapshots(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.helper.Search(e.ctx, api.Query{IncludeSnapshots: true}); err != nil {
+		t.Fatal(err)
+	}
+}

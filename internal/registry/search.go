@@ -18,21 +18,22 @@ import (
 // Query is a search (DESIGN sections 2-5). Every filter is optional and
 // they combine with AND. Visibility is applied before anything else.
 type Query struct {
-	GroupID        string   // exact, or a subtree: finance.*
-	ArtifactID     string   // exact, or a glob with *
-	Kind           []string // short names or full coordinates, any of
-	Version        string   // a version pattern (version.ParsePattern)
-	All            bool     // every matching version, not just the current ones; with no Status, active and deprecated
-	Status         string   // active (default), deprecated, yanked, any
-	TagsAll        []string // exact tags or namespace wildcards (source:*)
-	TagsAny        []string
-	TagsNone       []string
-	Text           string   // full-text search over coordinates, summaries and searchable fields
-	Audience       []string // personal, team, shared, system
-	Latest         bool     // only the highest of the versions picked per artifact
-	LatestMatching bool     // tag filters pick the newest version that has the tags
-	Limit          int      // default 50, at most 500
-	Cursor         string   // from a previous Results.Next
+	GroupID          string   // exact, or a subtree: finance.*
+	ArtifactID       string   // exact, or a glob with *
+	Kind             []string // short names or full coordinates, any of
+	Version          string   // a version pattern (version.ParsePattern)
+	All              bool     // every matching version, not just the current ones; with no Status, active and deprecated
+	IncludeSnapshots bool     // ignored: SNAPSHOTs are in the default when current (kept for old clients)
+	Status           string   // active (default), deprecated, yanked, any
+	TagsAll          []string // exact tags or namespace wildcards (source:*)
+	TagsAny          []string
+	TagsNone         []string
+	Text             string   // full-text search over coordinates, summaries and searchable fields
+	Audience         []string // personal, team, shared, system
+	Latest           bool     // only the highest of the versions picked per artifact
+	LatestMatching   bool     // tag filters pick the newest version that has the tags
+	Limit            int      // default 50, at most 500
+	Cursor           string   // from a previous Results.Next
 }
 
 // Hit is one search result.
