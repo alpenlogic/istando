@@ -76,10 +76,14 @@ func (s *Server) issueToken(r *http.Request, p *registry.Principal) (int, any, e
 		}
 		exp = &t
 	}
-	if err := s.svc.Confirm(r.Context(), p, "issue a token for", r.PathValue("name"), in.ExpiresAt); err != nil {
+	subject := r.PathValue("name")
+	if in.NoAdmin {
+		subject += " without admin rights"
+	}
+	if err := s.svc.Confirm(r.Context(), p, "issue a token for", subject, in.ExpiresAt); err != nil {
 		return 0, nil, err
 	}
-	tok, err := s.svc.IssueToken(r.Context(), p, r.PathValue("name"), exp)
+	tok, err := s.svc.IssueToken(r.Context(), p, r.PathValue("name"), registry.TokenOptions{Expires: exp, NoAdmin: in.NoAdmin})
 	if err != nil {
 		return 0, nil, err
 	}

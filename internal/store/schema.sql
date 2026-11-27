@@ -54,7 +54,10 @@ CREATE TABLE token (
   token_sha256  TEXT NOT NULL UNIQUE,              -- never the token itself
   expires_at    TEXT,
   revoked_at    TEXT,
-  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  -- 0: the token carries none of its principal's admin rights (an
+  -- admin's everyday token; the admin token is kept behind nod).
+  admin         INTEGER NOT NULL DEFAULT 1 CHECK (admin IN (0, 1))
 );
 
 CREATE TABLE team (

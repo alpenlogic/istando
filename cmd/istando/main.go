@@ -3,11 +3,16 @@
 // talks to istando-server over REST with the user's own token, which
 // must never be an agent's.
 //
-//	istando [-server URL] [-token-file F] COMMAND [ARGS]
+//	istando [-server URL] [-token-file F] [-admin] COMMAND [ARGS]
 //
 // ISTANDO_SERVER, ISTANDO_TOKEN_FILE and ISTANDO_CA_FILE set the defaults; the token file
 // defaults to ~/.config/istando/token ($XDG_CONFIG_HOME when set) and must be mode 600. Run istando
 // help for the commands.
+//
+// -admin uses the admin token kept behind nod (nod lock istando-admin)
+// instead of the token file, which then holds an everyday token without
+// admin rights. ISTANDO_ADMIN_SECRET names the locked secret and
+// ISTANDO_NOD the nod binary.
 package main
 
 import (
@@ -27,9 +32,13 @@ import (
 	"time"
 
 	"istando.dev/internal/api"
+	"istando.dev/nod"
 )
 
-const usage = `usage: istando [-server URL] [-token-file F] [-ca-file PEM] COMMAND [ARGS]
+const usage = `usage: istando [-server URL] [-token-file F] [-ca-file PEM] [-admin] COMMAND [ARGS]
+
+  -admin  use your admin token, unlocked with Touch ID (nod unlock
+          istando-admin), instead of the everyday token in the token file
 
 Reading
   get COORD [-depth N]                     an entry and its neighborhood, as JSON
@@ -56,7 +65,9 @@ Administration (admin, except team members for a team's maintainer)
   bootstrap                                release the built-in kinds and relations
   principal add -name N -type user|agent|system [-admin] [-user U] [-grants G1,G2]
   principal disable NAME
-  token issue NAME [-expires 720h]         prints the token once
+  token issue NAME [-expires 720h] [-no-admin]
+                                           prints the token once; -no-admin
+                                           for an admin's everyday token
   token revoke NAME
   team create NAME
   team set TEAM USER -role member|maintainer
@@ -79,6 +90,7 @@ func run(args []string) error {
 	server := global.String("server", envOr("ISTANDO_SERVER", "http://127.0.0.1:8740"), "istando-server base URL")
 	tokenFile := global.String("token-file", envOr("ISTANDO_TOKEN_FILE", defaultTokenFile()), "file holding your user token (mode 600)")
 	caFile := global.String("ca-file", os.Getenv("ISTANDO_CA_FILE"), "PEM certificate to trust for an https server")
+	admin := global.Bool("admin", false, "use the admin token kept behind nod")
 	if err := global.Parse(args); err != nil {
 		return err
 	}
@@ -86,12 +98,19 @@ func run(args []string) error {
 		fmt.Print(usage)
 		return nil
 	}
-	token, err := api.ReadTokenFile(*tokenFile)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var token string
+	var err error
+	if *admin {
+		token, err = adminToken(ctx, nod.Helper{Path: envOr("ISTANDO_NOD", "nod")},
+			envOr("ISTANDO_ADMIN_SECRET", "istando-admin"), global.Arg(0))
+	} else {
+		token, err = api.ReadTokenFile(*tokenFile)
+	}
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	hc, err := api.HTTPClient(*caFile, 5*time.Minute)
 	if err != nil {
 		return err
@@ -99,6 +118,35 @@ func run(args []string) error {
 	c := &api.Client{BaseURL: *server, Token: token, HTTP: hc}
 	cmd := &command{ctx: ctx, c: c, out: os.Stdout, confirm: ttyConfirm}
 	return cmd.dispatch(global.Args())
+}
+
+// unlocker is nod.Helper's Unlock, so tests can stand in for it.
+type unlocker interface {
+	Unlock(ctx context.Context, name, reason string) ([]byte, error)
+}
+
+// adminToken unlocks the admin token kept behind nod, for one command.
+// The window says what nod lock fixed ("istando needs your approval to
+// use your admin token") with the command as the reason. The token stays
+// in memory.
+func adminToken(ctx context.Context, u unlocker, secret, command string) (string, error) {
+	b, err := u.Unlock(ctx, secret, "istando "+command)
+	switch {
+	case errors.Is(err, nod.ErrNoAnswer):
+		return "", errors.New("-admin: no answer to the Touch ID window")
+	case errors.Is(err, nod.ErrDeclined):
+		return "", errors.New("-admin: declined")
+	case err != nil:
+		return "", fmt.Errorf("-admin: %w (lock your admin token first: nod lock %s --service istando --action \"use your admin token\")", err, secret)
+	}
+	token := strings.TrimSpace(string(b))
+	for i := range b {
+		b[i] = 0
+	}
+	if !strings.HasPrefix(token, "ist_") {
+		return "", fmt.Errorf("-admin: the secret %q is not an istando token", secret)
+	}
+	return token, nil
 }
 
 func envOr(name, def string) string {
@@ -478,11 +526,12 @@ func (c *command) token(args []string) error {
 	case "issue":
 		fs := flag.NewFlagSet("token issue", flag.ContinueOnError)
 		expires := fs.Duration("expires", 0, "")
+		noAdmin := fs.Bool("no-admin", false, "")
 		pos, err := flags(fs, args[1:], 1)
 		if err != nil {
 			return err
 		}
-		var req api.TokenRequest
+		req := api.TokenRequest{NoAdmin: *noAdmin}
 		if *expires > 0 {
 			req.ExpiresAt = time.Now().Add(*expires).UTC().Format(time.RFC3339)
 		}

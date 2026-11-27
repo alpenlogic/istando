@@ -13,6 +13,7 @@ import (
 
 	"istando.dev"
 	"istando.dev/internal/api"
+	"istando.dev/nod"
 	"istando.dev/internal/mac"
 	"istando.dev/internal/registry"
 	"istando.dev/internal/seed"
@@ -170,5 +171,37 @@ func TestDefaultTokenFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "/cfg")
 	if got := defaultTokenFile(); got != "/cfg/istando/token" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+type fakeUnlock struct {
+	out    string
+	err    error
+	reason string
+}
+
+func (f *fakeUnlock) Unlock(_ context.Context, name, reason string) ([]byte, error) {
+	f.reason = reason
+	return []byte(f.out), f.err
+}
+
+func TestAdminToken(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeUnlock{out: "ist_abc\n"}
+	if tok, err := adminToken(ctx, f, "istando-admin", "purge"); err != nil || tok != "ist_abc" || f.reason != "istando purge" {
+		t.Fatalf("got %q %v (reason %q)", tok, err, f.reason)
+	}
+	for _, tt := range []struct {
+		f    *fakeUnlock
+		want string
+	}{
+		{&fakeUnlock{err: nod.ErrDeclined}, "declined"},
+		{&fakeUnlock{err: nod.ErrNoAnswer}, "no answer"},
+		{&fakeUnlock{err: nod.ErrUnavailable}, "nod lock istando-admin"},
+		{&fakeUnlock{out: "hunter2"}, "not an istando token"},
+	} {
+		if _, err := adminToken(ctx, tt.f, "istando-admin", "x"); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%+v: %v, want %q", tt.f, err, tt.want)
+		}
 	}
 }

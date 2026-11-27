@@ -18,7 +18,7 @@ func TestMigrations(t *testing.T) {
 	for _, tc := range []struct {
 		file    string
 		version int32
-	}{{"testdata/schema-1.sql", 1669039202}, {"testdata/schema-2.sql", 872712450}} {
+	}{{"testdata/schema-1.sql", 1669039202}, {"testdata/schema-2.sql", 872712450}, {"testdata/schema-3.sql", 1378702495}} {
 		t.Run(tc.file, func(t *testing.T) { testMigration(t, tc.file, tc.version) })
 	}
 }

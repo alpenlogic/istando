@@ -393,6 +393,8 @@ type NewPrincipal struct {
 // TokenRequest issues a token; ExpiresAt (RFC 3339) is optional.
 type TokenRequest struct {
 	ExpiresAt string `json:"expiresAt,omitempty"`
+	// NoAdmin: the token carries none of the principal's admin rights.
+	NoAdmin bool `json:"noAdmin,omitempty"`
 }
 
 // Token is a new token, shown once.

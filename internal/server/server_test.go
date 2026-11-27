@@ -67,7 +67,7 @@ func newEnv(t *testing.T) *env {
 	if err := svc.CreatePrincipal(ctx, admin, registry.NewPrincipal{Name: "helper", Type: registry.Agent, User: "heather"}); err != nil {
 		t.Fatal(err)
 	}
-	agentToken, err := svc.IssueToken(ctx, admin, "helper", nil)
+	agentToken, err := svc.IssueToken(ctx, admin, "helper", registry.TokenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -135,7 +135,7 @@ func TestShare(t *testing.T) {
 func TestDisablePrincipal(t *testing.T) {
 	e := newEnv(t, true)
 	heather := e.as("heather")
-	tok, err := e.svc.IssueToken(e.ctx, heather, "carols-agent", nil)
+	tok, err := e.svc.IssueToken(e.ctx, heather, "carols-agent", TokenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

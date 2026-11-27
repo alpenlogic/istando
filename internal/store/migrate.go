@@ -53,13 +53,17 @@ END;
 INSERT INTO search_fts (search_fts) VALUES ('rebuild');
 `},
 	// Touch ID approvals (nod): each person's enrolled public key.
-	{from: 872712450, to: 0, sql: `
+	{from: 872712450, to: 1378702495, sql: `
 CREATE TABLE approver_key (
   user_pk     INTEGER PRIMARY KEY REFERENCES principal(pk),
   public_key  TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
   enrolled_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+`},
+	// Tokens without admin rights: an admin's everyday token.
+	{from: 1378702495, to: 0, sql: `
+ALTER TABLE token ADD COLUMN admin INTEGER NOT NULL DEFAULT 1 CHECK (admin IN (0, 1));
 `},
 }
 

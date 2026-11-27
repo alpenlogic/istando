@@ -163,6 +163,24 @@ act as you. Keep them apart:
   in its settings. A shell command can still read the file, so pair it
   with a sandbox for shell access.
 
+If you are an admin, also keep the admin token out of the token file.
+Issue yourself an everyday token without admin rights, and lock the
+admin token behind Touch ID with [nod](https://github.com/alpenlogic/nod):
+
+```sh
+(umask 077; istando token issue alice -no-admin > ~/.config/istando/everyday)
+nod lock istando-admin --service istando --action "use your admin token" < ~/.config/istando/token
+mv ~/.config/istando/everyday ~/.config/istando/token
+```
+
+Keep a copy of the admin token in your password manager as well: the
+locked copy only works on this Mac. From then on, `istando -admin
+COMMAND` unlocks the admin token for that one command, after you approve
+the window; everything else uses the everyday token. With Touch ID
+approvals on, admin actions also ask for an approval themselves; the
+everyday token additionally can't change the built-in kinds and
+relations.
+
 `istando purge` and `istando group reassign` always ask you to type the
 coordinate or group back on the terminal, with no flag to skip it, so a
 process without a terminal can't confirm them.

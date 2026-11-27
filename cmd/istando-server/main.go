@@ -232,7 +232,7 @@ func command(ctx context.Context, svc *registry.Service, args []string) error {
 			t := time.Now().Add(*expires)
 			exp = &t
 		}
-		tok, err := svc.IssueToken(ctx, p, n, exp)
+		tok, err := svc.IssueToken(ctx, p, n, registry.TokenOptions{Expires: exp})
 		if err != nil {
 			return err
 		}

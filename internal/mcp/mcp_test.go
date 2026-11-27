@@ -53,7 +53,7 @@ func agentClient(t *testing.T) *api.Client {
 	if err := svc.CreatePrincipal(ctx, admin, registry.NewPrincipal{Name: "helper", Type: registry.Agent, User: "heather"}); err != nil {
 		t.Fatal(err)
 	}
-	token, err := svc.IssueToken(ctx, admin, "helper", nil)
+	token, err := svc.IssueToken(ctx, admin, "helper", registry.TokenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

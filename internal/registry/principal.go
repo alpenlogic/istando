@@ -30,6 +30,9 @@ type Principal struct {
 	Name  string
 	Type  string
 	Admin bool
+	// adminWithheld: the principal is an admin, but this request's token
+	// carries no admin rights (token.admin = 0), so Admin is false.
+	adminWithheld bool
 	// User is the user an agent acts for; nil for users and systems. An
 	// agent is an extension of its user: it sees what the user sees and,
 	// unless narrowed, may do what the user may.
@@ -93,11 +96,12 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Principal, e
 	}
 	now := time.Now().UTC().Format(timeFormat)
 	var pk int64
+	var tokenAdmin bool
 	err := s.st.DB.QueryRowContext(ctx, `
-		SELECT t.principal_pk FROM token t JOIN principal p ON p.pk = t.principal_pk
+		SELECT t.principal_pk, t.admin FROM token t JOIN principal p ON p.pk = t.principal_pk
 		WHERE t.token_sha256 = ? AND t.revoked_at IS NULL
 		  AND (t.expires_at IS NULL OR t.expires_at > ?) AND p.disabled_at IS NULL`,
-		tokenHash(token), now).Scan(&pk)
+		tokenHash(token), now).Scan(&pk, &tokenAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUnauthenticated
 	}
@@ -107,6 +111,9 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*Principal, e
 	p, err := loadPrincipal(ctx, s.st.DB, `pk = ?`, pk)
 	if errors.Is(err, errDisabled) {
 		return nil, ErrUnauthenticated
+	}
+	if err == nil && p.Admin && !tokenAdmin {
+		p.Admin, p.adminWithheld = false, true
 	}
 	return p, err
 }
@@ -182,7 +189,7 @@ func (s *Service) InitAdmin(ctx context.Context, name string) (token string, err
 		if err != nil {
 			return err
 		}
-		if token, err = issueToken(ctx, tx, pk, nil); err != nil {
+		if token, err = issueToken(ctx, tx, pk, nil, true); err != nil {
 			return err
 		}
 		return audit(ctx, tx, pk, nil, "principal.init-admin", name, nil)
@@ -259,9 +266,17 @@ func checkGrant(typ, g string) error {
 	return &Error{Code: CodeInvalid, Msg: fmt.Sprintf("grant %q is not valid for a %s", g, typ)}
 }
 
+// TokenOptions shape a new token.
+type TokenOptions struct {
+	Expires *time.Time // nil: no expiry
+	// NoAdmin issues a token without its principal's admin rights: an
+	// admin's everyday token, so the admin token can be kept locked away.
+	NoAdmin bool
+}
+
 // IssueToken issues a bearer token for a principal and returns it. Only
 // its hash is stored; the token is shown once. Admin only.
-func (s *Service) IssueToken(ctx context.Context, actor *Principal, name string, expires *time.Time) (token string, err error) {
+func (s *Service) IssueToken(ctx context.Context, actor *Principal, name string, opt TokenOptions) (token string, err error) {
 	if err := requireAdmin(actor, "issue tokens"); err != nil {
 		return "", err
 	}
@@ -270,15 +285,15 @@ func (s *Service) IssueToken(ctx context.Context, actor *Principal, name string,
 		if err != nil {
 			return &Error{Code: CodeNotFound, Msg: fmt.Sprintf("no enabled principal named %q", name)}
 		}
-		if token, err = issueToken(ctx, tx, p.PK, expires); err != nil {
+		if token, err = issueToken(ctx, tx, p.PK, opt.Expires, !opt.NoAdmin); err != nil {
 			return err
 		}
-		return audit(ctx, tx, actor.PK, nil, "token.issue", name, nil)
+		return audit(ctx, tx, actor.PK, nil, "token.issue", name, map[string]any{"admin": !opt.NoAdmin})
 	})
 	return token, err
 }
 
-func issueToken(ctx context.Context, tx *sql.Tx, principal int64, expires *time.Time) (string, error) {
+func issueToken(ctx context.Context, tx *sql.Tx, principal int64, expires *time.Time, admin bool) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
@@ -288,8 +303,8 @@ func issueToken(ctx context.Context, tx *sql.Tx, principal int64, expires *time.
 	if expires != nil {
 		exp = expires.UTC().Format(timeFormat)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO token (principal_pk, token_sha256, expires_at) VALUES (?, ?, ?)`,
-		principal, tokenHash(token), exp)
+	_, err := tx.ExecContext(ctx, `INSERT INTO token (principal_pk, token_sha256, expires_at, admin) VALUES (?, ?, ?, ?)`,
+		principal, tokenHash(token), exp, admin)
 	return token, err
 }
 
@@ -317,6 +332,9 @@ func (s *Service) RevokeTokens(ctx context.Context, actor *Principal, name strin
 func requireAdmin(p *Principal, what string) error {
 	if p.Type == Agent && p.User.Admin {
 		return &Error{Code: CodeNeedsUser, Msg: "only a person can " + what, NeedsUser: &NeedsUser{Action: what, Confirmers: []string{p.User.Name}}}
+	}
+	if p.adminWithheld {
+		return &Error{Code: CodeForbidden, Msg: "only an admin can " + what + "; this token has no admin rights, so use your admin token (istando -admin)"}
 	}
 	if p.Type != User || !p.Admin {
 		return &Error{Code: CodeForbidden, Msg: "only an admin can " + what}

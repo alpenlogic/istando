@@ -552,7 +552,7 @@ func TestScanAllow(t *testing.T) {
 func TestTokens(t *testing.T) {
 	e := newEnv(t, false)
 	admin := e.as("heather")
-	tok, err := e.svc.IssueToken(e.ctx, admin, "helper", nil)
+	tok, err := e.svc.IssueToken(e.ctx, admin, "helper", TokenOptions{})
 	if err != nil || !strings.HasPrefix(tok, "ist_") {
 		t.Fatalf("issue: %q %v", tok, err)
 	}
@@ -571,13 +571,13 @@ func TestTokens(t *testing.T) {
 		}
 	}
 	// Agents can't administer, even for an admin.
-	_, err = e.svc.IssueToken(e.ctx, p, "helper", nil)
+	_, err = e.svc.IssueToken(e.ctx, p, "helper", TokenOptions{})
 	wantCode(t, err, CodeNeedsUser)
-	_, err = e.svc.IssueToken(e.ctx, e.as("carol"), "carol", nil)
+	_, err = e.svc.IssueToken(e.ctx, e.as("carol"), "carol", TokenOptions{})
 	wantCode(t, err, CodeForbidden)
 
 	past := time.Now().Add(-time.Hour)
-	expired, _ := e.svc.IssueToken(e.ctx, admin, "carol", &past)
+	expired, _ := e.svc.IssueToken(e.ctx, admin, "carol", TokenOptions{Expires: &past})
 	if _, err := e.svc.Authenticate(e.ctx, expired); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("expired token: %v", err)
 	}
@@ -589,7 +589,7 @@ func TestTokens(t *testing.T) {
 	}
 
 	// Disabling a user disables their agents.
-	tok2, _ := e.svc.IssueToken(e.ctx, admin, "carols-agent", nil)
+	tok2, _ := e.svc.IssueToken(e.ctx, admin, "carols-agent", TokenOptions{})
 	e.st.DB.Exec(`UPDATE principal SET disabled_at = 'x' WHERE name = 'carol'`)
 	if _, err := e.svc.Authenticate(e.ctx, tok2); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("agent of a disabled user: %v", err)
@@ -813,5 +813,32 @@ func TestWholeBodySearch(t *testing.T) {
 	}
 	if got := e.search("heather", Query{Text: "IEX"}); strings.Join(got, " ") != out.Coord {
 		t.Fatalf("after reindex: %v", got)
+	}
+}
+
+// An admin's everyday token carries no admin rights; the person and
+// their own groups are unchanged.
+func TestTokenWithoutAdmin(t *testing.T) {
+	e := newEnv(t, true)
+	tok, err := e.svc.IssueToken(e.ctx, e.as("heather"), "heather", TokenOptions{NoAdmin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.svc.Authenticate(e.ctx, tok)
+	if err != nil || p.Name != "heather" || p.Admin {
+		t.Fatalf("authenticate: %+v %v", p, err)
+	}
+	_, err = e.svc.IssueToken(e.ctx, p, "carol", TokenOptions{})
+	wantCode(t, err, CodeForbidden)
+	if err == nil || !strings.Contains(err.Error(), "istando -admin") {
+		t.Fatalf("message should point at the admin token: %v", err)
+	}
+	if _, err := e.svc.Create(e.ctx, p, text("user.heather", "everyday", "0.1.0-SNAPSHOT", "mine")); err != nil {
+		t.Fatalf("own group: %v", err)
+	}
+	// Her full token still administers.
+	full, _ := e.svc.IssueToken(e.ctx, e.as("heather"), "heather", TokenOptions{})
+	if p, err := e.svc.Authenticate(e.ctx, full); err != nil || !p.Admin {
+		t.Fatalf("full token: %+v %v", p, err)
 	}
 }
